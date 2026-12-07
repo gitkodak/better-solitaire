@@ -8,6 +8,7 @@ use crate::art::{Back, Deck};
 use crate::backgrounds::Background;
 use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
+use crate::rage::Style as RageStyle;
 
 /// How a custom picture covers the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,9 @@ pub struct Settings {
     pub celebrate_outside: bool,
     /// Optional mid-game trash can (off by default).
     pub midgame_trash: bool,
+    /// Rage quit shuffle bag (rest of this round) and the last style used.
+    pub rage_bag: Vec<RageStyle>,
+    pub rage_last: Option<RageStyle>,
     pub deck: Deck,
     pub back: Back,
     pub table: Table,
@@ -66,6 +70,8 @@ impl Default for Settings {
             anim_ms: 180.0,
             celebrate_outside: true,
             midgame_trash: false,
+            rage_bag: Vec::new(),
+            rage_last: None,
             deck: Deck::Classic,
             back: Back::BlueLattice,
             table: Table::Builtin(Background::GreenFelt),
@@ -139,6 +145,11 @@ impl Settings {
             name_of(&BACKS, self.back),
             name_of(&MODES, self.picture_mode),
         );
+        let bag: Vec<&str> = self.rage_bag.iter().map(|s| s.id()).collect();
+        out.push_str(&format!("rage_bag = {}\n", bag.join(",")));
+        if let Some(last) = self.rage_last {
+            out.push_str(&format!("rage_last = {}\n", last.id()));
+        }
         if let Some(p) = &self.picture {
             out.push_str(&format!("picture = {}\n", p.display()));
         }
@@ -181,6 +192,10 @@ impl Settings {
                         s.midgame_trash = v;
                     }
                 }
+                "rage_bag" => {
+                    s.rage_bag = value.split(',').filter_map(|v| RageStyle::from_id(v.trim())).collect();
+                }
+                "rage_last" => s.rage_last = RageStyle::from_id(value),
                 "deck" => s.deck = parse_name(&DECKS, value).unwrap_or(s.deck),
                 "back" => s.back = parse_name(&BACKS, value).unwrap_or(s.back),
                 "table" => {
@@ -250,6 +265,8 @@ mod tests {
             anim_ms: 0.0,
             celebrate_outside: false,
             midgame_trash: true,
+            rage_bag: vec![RageStyle::Cat, RageStyle::Punch],
+            rage_last: Some(RageStyle::Wind),
             deck: Deck::LargePrint,
             back: Back::GoldChecks,
             table: Table::Picture,

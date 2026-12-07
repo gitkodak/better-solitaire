@@ -354,6 +354,10 @@ struct Rage {
     sweep_dir: f32,
     /// Only a punch cracks the table.
     crack: Option<Crack>,
+    /// The chop's jagged split line.
+    seam: Vec<Pos2>,
+    /// The cat's three swatted cards and which way each goes.
+    swats: [(CardKey, f32); 3],
     /// The cards have been thrown (they are no longer drawn on the table).
     launched: bool,
     /// What became of the game, worked out in the background.
@@ -403,6 +407,10 @@ pub struct SolitaireApp {
     /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
     demo_hint: bool,
     rage: Option<Rage>,
+    /// Shuffle bag of rage quit styles (what's left of this round) and the
+    /// last one used, so the same style never comes up twice running.
+    rage_bag: Vec<RageStyle>,
+    rage_last: Option<RageStyle>,
     records: Records,
     /// Records the last win set (celebrated in the win box), and when that
     /// box first appeared.
@@ -598,6 +606,8 @@ impl SolitaireApp {
             line: None,
             demo_hint: demo == "hint",
             rage: None,
+            rage_bag: saved.rage_bag.clone(),
+            rage_last: saved.rage_last,
             records,
             win_records: Vec::new(),
             win_shown: None,
@@ -648,6 +658,8 @@ impl SolitaireApp {
             back: self.back,
             table: self.table,
             midgame_trash: self.midgame_trash,
+            rage_bag: self.rage_bag.clone(),
+            rage_last: self.rage_last,
             picture: self.picture.clone(),
             picture_mode: self.picture_mode,
         }
@@ -1178,7 +1190,11 @@ impl SolitaireApp {
     /// off. Meanwhile the solver works out whether the game could be won.
     /// Rage quit in a random style (or the given one, for dev mode).
     fn rage_quit(&mut self) {
-        let style = RageStyle::ALL[self.rng.below(RageStyle::ALL.len() as u64) as usize];
+        if self.rage.is_some() || self.trash.is_some() || self.game.board.is_won() {
+            return;
+        }
+        let style = rage_fx::next_style(&mut self.rage_bag, self.rage_last, &mut self.rng);
+        self.rage_last = Some(style);
         self.rage_quit_as(style);
     }
 
@@ -1206,7 +1222,29 @@ impl SolitaireApp {
                 (pos2(x, a.top() + a.height() * (0.3 + 0.2 * fy)), None)
             }
             RageStyle::Kick => (pos2(a.left() + a.width() * (0.35 + 0.3 * fx), a.bottom()), None),
+            RageStyle::Flip => (a.center(), None),
+            RageStyle::Chop => (pos2(a.left() + a.width() * (0.38 + 0.24 * fx), a.top()), None),
+            // The wind starts just off the side it blows from.
+            RageStyle::Wind => {
+                let x = if sweep_dir > 0.0 { a.left() - card_w * 2.0 } else { a.right() + card_w * 2.0 };
+                (pos2(x, a.center().y), None)
+            }
+            RageStyle::Cat => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.42), None),
         };
+        let seam = if style == RageStyle::Chop { rage_fx::chop_seam(self.rng.next_u64(), a, card_w) } else { Vec::new() };
+        // The cat swats three of the cards it can reach: column tops.
+        let mut tops: Vec<Card> = self.game.board.tableau.iter().filter_map(|p| p.last().copied()).collect();
+        let mut swats = [((1, Suit::Spades), 1.0); 3];
+        let layout = self.layout();
+        for slot in swats.iter_mut() {
+            if tops.is_empty() {
+                break;
+            }
+            let c = tops.remove(self.rng.below(tops.len() as u64) as usize);
+            let col = self.game.board.tableau.iter().position(|p| p.last() == Some(&c)).unwrap_or(0);
+            let x = layout.slot(PileId::Tableau(col)).center().x;
+            *slot = (key(c), if x < impact.x { -1.0 } else { 1.0 });
+        }
 
         self.record_loss();
         let rx = self.judge_game();
@@ -1216,6 +1254,8 @@ impl SolitaireApp {
             impact,
             sweep_dir,
             crack,
+            seam,
+            swats,
             launched: false,
             rx: Some(rx),
             fate: None,
@@ -1244,10 +1284,13 @@ impl SolitaireApp {
         // cards each wait for the arm to reach them.
         let launch_at = match rage.style {
             RageStyle::Punch => RAGE_LAUNCH,
-            RageStyle::Sweep => Duration::ZERO,
+            RageStyle::Sweep | RageStyle::Wind | RageStyle::Cat => Duration::ZERO,
             RageStyle::Kick => Duration::from_secs_f32(rage_fx::KICK_HIT),
+            RageStyle::Flip => Duration::from_secs_f32(rage_fx::FLIP_START + 0.2),
+            RageStyle::Chop => Duration::from_secs_f32(rage_fx::CHOP_HIT + 0.1),
         };
-        if rage.started.elapsed() < Duration::from_secs(2) {
+        // The cat keeps swishing its tail; everything else settles.
+        if rage.style == RageStyle::Cat || rage.started.elapsed() < Duration::from_secs(3) {
             ctx.request_repaint();
         }
         if rage.launched || rage.started.elapsed() < launch_at {
@@ -1265,14 +1308,35 @@ impl SolitaireApp {
             .collect();
         let rage = self.rage.as_ref().expect("checked");
         let impact = rage.impact + origin.to_vec2();
+        let area = self.board_area.translate(origin.to_vec2());
         let throw = match rage.style {
             RageStyle::Punch => Throw::Radial { impact },
             RageStyle::Kick => Throw::Kick { origin: impact },
             RageStyle::Sweep => Throw::Sweep { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::SWEEP_SPEED },
+            RageStyle::Flip => Throw::Flip { top: area.top(), bottom: area.bottom(), center_x: area.center().x },
+            RageStyle::Chop => Throw::Chop { seam_x: impact.x, gap: layout.w * 1.2 },
+            RageStyle::Wind => Throw::Wind { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::WIND_SPEED },
+            RageStyle::Cat => Throw::Cat { center: impact, sit: rage_fx::CAT_SIT },
         };
+        // The cat's swats go at their own moments.
+        let delays = (rage.style == RageStyle::Cat).then(|| {
+            let board = &self.game.board;
+            ALL_PILES
+                .iter()
+                .flat_map(|&p| board.pile(p).iter())
+                .map(|c| {
+                    rage.swats
+                        .iter()
+                        .position(|(k, _)| *k == key(*c))
+                        .map(|i| rage_fx::CAT_SWATS[i] + 0.05)
+                        .unwrap_or(rage_fx::CAT_SIT + (c.rank as f32 % 5.0) * 0.05)
+                })
+                .collect()
+        });
         let sim = Celebration::blast(BlastSetup {
             cards,
             throw,
+            delays,
             card_size: layout.size(),
             bounds,
             seed: self.rng.next_u64(),
@@ -1301,8 +1365,29 @@ impl SolitaireApp {
                 let k = 1.0 - u / 0.45;
                 vec2((u * 60.0).sin() * 4.0, -(u * 40.0).cos().abs() * 22.0) * k
             }
-            RageStyle::Sweep => Vec2::ZERO,
+            RageStyle::Chop => {
+                let u = t - rage_fx::CHOP_HIT;
+                if !(0.0..0.35).contains(&u) {
+                    return Vec2::ZERO;
+                }
+                let k = 1.0 - u / 0.35;
+                vec2((u * 80.0).sin() * 6.0, (u * 70.0).cos() * 10.0) * k
+            }
+            RageStyle::Cat => {
+                let u = t - rage_fx::CAT_LAND;
+                if !(0.0..0.2).contains(&u) { Vec2::ZERO } else { vec2(0.0, (u * 50.0).sin() * 5.0 * (1.0 - u / 0.2)) }
+            }
+            RageStyle::Sweep | RageStyle::Flip | RageStyle::Wind => Vec2::ZERO,
         }
+    }
+
+    /// Is the table itself moving (flipped or split), so the normal table
+    /// and its outlines should not be drawn?
+    fn table_moving(&self) -> bool {
+        self.rage.as_ref().is_some_and(|r| {
+            let t = r.started.elapsed().as_secs_f32();
+            (r.style == RageStyle::Flip && t > rage_fx::FLIP_START) || (r.style == RageStyle::Chop && t > rage_fx::CHOP_HIT)
+        })
     }
 
     /// The arm or boot, drawn over the table.
@@ -1316,6 +1401,15 @@ impl SolitaireApp {
             }
             RageStyle::Kick => {
                 rage_fx::paint_kick(painter, self.board_area, card_w, rage.impact.x, t);
+            }
+            RageStyle::Flip => rage_fx::paint_flip_hands(painter, self.board_area, card_w, t),
+            RageStyle::Chop => rage_fx::paint_chop_hand(painter, self.board_area, card_w, rage.impact.x, t),
+            RageStyle::Wind => {
+                rage_fx::paint_wind(painter, self.board_area, card_w, rage.impact.x, rage.sweep_dir, t);
+            }
+            RageStyle::Cat => {
+                let dirs = rage.swats.map(|(_, d)| d);
+                rage_fx::paint_cat(painter, self.board_area, card_w, rage.impact, -rage.sweep_dir, dirs, t);
             }
             RageStyle::Punch => {}
         }
@@ -1674,7 +1768,11 @@ impl SolitaireApp {
         let board = &self.game.board;
         let now = Instant::now();
 
+        let table_moving = self.table_moving();
         for pile in ALL_PILES {
+            if table_moving {
+                break;
+            }
             let r = layout.slot(pile);
             painter.rect_stroke(r, radius, outline, StrokeKind::Inside);
             match pile {
@@ -1851,12 +1949,22 @@ impl SolitaireApp {
                     self.preview_celebration(ctx);
                 }
             }
-            MenuCommand::RagePunch | MenuCommand::RageSweep | MenuCommand::RageKick => {
+            MenuCommand::RagePunch
+            | MenuCommand::RageSweep
+            | MenuCommand::RageKick
+            | MenuCommand::RageFlip
+            | MenuCommand::RageChop
+            | MenuCommand::RageWind
+            | MenuCommand::RageCat => {
                 if self.dev {
                     self.rage_quit_as(match cmd {
                         MenuCommand::RagePunch => RageStyle::Punch,
                         MenuCommand::RageSweep => RageStyle::Sweep,
-                        _ => RageStyle::Kick,
+                        MenuCommand::RageKick => RageStyle::Kick,
+                        MenuCommand::RageFlip => RageStyle::Flip,
+                        MenuCommand::RageChop => RageStyle::Chop,
+                        MenuCommand::RageWind => RageStyle::Wind,
+                        _ => RageStyle::Cat,
                     });
                 }
             }
@@ -1961,6 +2069,17 @@ impl SolitaireApp {
         };
         let tex = self.bg_texture(ctx, bg);
         let tile = backgrounds::TILE as f32 / ctx.pixels_per_point();
+        if let Some(rage) = &self.rage {
+            let t = rage.started.elapsed().as_secs_f32();
+            if rage.style == RageStyle::Flip && t > rage_fx::FLIP_START {
+                rage_fx::paint_flip_table(painter, area, tex, tile, t);
+                return;
+            }
+            if rage.style == RageStyle::Chop && t > rage_fx::CHOP_HIT {
+                rage_fx::paint_chop_table(painter, area, tex, tile, rage.impact.x, &rage.seam, t);
+                return;
+            }
+        }
         let uv = Rect::from_min_size(pos2(0.0, 0.0), area.size() / tile);
         let mut mesh = egui::epaint::Mesh::with_texture(tex);
         mesh.add_rect_with_uv(area, uv, Color32::WHITE);
@@ -2219,11 +2338,12 @@ impl eframe::App for SolitaireApp {
         }
         if self.demo_rage && self.board_area.is_positive() && !self.tweens.active() {
             self.demo_rage = false;
-            match std::env::var("BETTER_SOLITAIRE_DEMO").as_deref() {
-                Ok("rage-punch") => self.rage_quit_as(RageStyle::Punch),
-                Ok("rage-sweep") => self.rage_quit_as(RageStyle::Sweep),
-                Ok("rage-kick") => self.rage_quit_as(RageStyle::Kick),
-                _ => self.rage_quit(),
+            let named = std::env::var("BETTER_SOLITAIRE_DEMO")
+                .ok()
+                .and_then(|d| d.strip_prefix("rage-").and_then(RageStyle::from_id));
+            match named {
+                Some(style) => self.rage_quit_as(style),
+                None => self.rage_quit(),
             }
         }
         self.rage_step(ctx);

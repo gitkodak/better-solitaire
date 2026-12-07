@@ -73,6 +73,18 @@ pub enum Throw {
     Sweep { start_x: f32, dir: f32, speed: f32 },
     /// A kick from below at `origin`: cards fly up and away.
     Kick { origin: Pos2 },
+    /// The table flips up over its far edge (`top`, with `bottom` the near
+    /// edge): cards are flung up, the nearest hardest.
+    Flip { top: f32, bottom: f32, center_x: f32 },
+    /// The table splits at `seam_x`; cards within `gap` of it fall in, the
+    /// rest slide off their side.
+    Chop { seam_x: f32, gap: f32 },
+    /// A gust from `start_x` blowing `dir`: cards lift and drift like leaves
+    /// as the wind front reaches them.
+    Wind { start_x: f32, dir: f32, speed: f32 },
+    /// A cat at `center`: swatted cards (given explicit early delays) fly off
+    /// sideways; the rest are pushed out from under it when it sits at `sit`.
+    Cat { center: Pos2, sit: f32 },
 }
 
 /// Where the rage-quit blast comes from and what it throws.
@@ -80,6 +92,9 @@ pub struct BlastSetup {
     /// Every card to throw: identity, whether it shows its face, center.
     pub cards: Vec<(CardKey, bool, Pos2)>,
     pub throw: Throw,
+    /// Per-card launch times overriding the throw's own timing (the cat's
+    /// swats).
+    pub delays: Option<Vec<f32>>,
     pub card_size: Vec2,
     pub bounds: Rect,
     pub seed: u64,
@@ -205,12 +220,17 @@ impl Celebration {
             launched_per_foundation: [0; 4],
             throw: setup.throw,
         };
-        for (card, face_up, pos) in setup.cards {
+        for (i, (card, face_up, pos)) in setup.cards.into_iter().enumerate() {
+            let jitter = c.range(0.0, 0.04);
             let delay = match setup.throw {
                 Throw::Radial { impact } => pos.distance(impact) / 3000.0,
                 Throw::Sweep { start_x, dir, speed } => ((pos.x - start_x) * dir).max(0.0) / speed,
                 Throw::Kick { origin } => pos.distance(origin) / 5000.0,
-            } + c.range(0.0, 0.04);
+                Throw::Flip { .. } | Throw::Chop { .. } => c.range(0.0, 0.12),
+                Throw::Wind { start_x, dir, speed } => ((pos.x - start_x) * dir).max(0.0) / speed + c.range(0.0, 0.3),
+                Throw::Cat { sit, .. } => sit + c.range(0.0, 0.25),
+            } + jitter;
+            let delay = setup.delays.as_ref().and_then(|d| d.get(i).copied()).unwrap_or(delay);
             c.flyers.push(Flyer {
                 card,
                 face_up,
@@ -229,7 +249,7 @@ impl Celebration {
         match setup.throw {
             Throw::Radial { impact } => c.burst(impact, 90, 700.0, &DEBRIS_COLORS),
             Throw::Kick { origin } => c.burst(origin, 60, 900.0, &DEBRIS_COLORS),
-            Throw::Sweep { .. } => {}
+            Throw::Sweep { .. } | Throw::Flip { .. } | Throw::Chop { .. } | Throw::Wind { .. } | Throw::Cat { .. } => {}
         }
         c
     }
@@ -302,6 +322,40 @@ impl Celebration {
                     let vy = -self.range(150.0, 650.0);
                     (vec2(vx, vy), dir * self.range(4.0, 11.0))
                 }
+                Throw::Flip { top, bottom, center_x } => {
+                    let p = self.flyers[i].pos;
+                    // Nearer the lifted edge, the harder the fling.
+                    let near = ((p.y - top) / (bottom - top).max(1.0)).clamp(0.0, 1.0);
+                    let vy = -self.range(1100.0, 1700.0) * (0.55 + 0.45 * near);
+                    let vx = (p.x - center_x) * 0.9 + self.range(-200.0, 200.0);
+                    (vec2(vx, vy), self.sign() * self.range(4.0, 12.0))
+                }
+                Throw::Chop { seam_x, gap } => {
+                    let dx = self.flyers[i].pos.x - seam_x;
+                    if dx.abs() < gap {
+                        // Into the gap: a nudge toward it, then gravity.
+                        (vec2(-dx * 1.5, self.range(-80.0, 80.0)), self.sign() * self.range(2.0, 5.0))
+                    } else {
+                        let side = dx.signum();
+                        (vec2(side * self.range(700.0, 1200.0), -self.range(80.0, 320.0)), side * self.range(2.0, 6.0))
+                    }
+                }
+                Throw::Wind { dir, .. } => {
+                    (vec2(dir * self.range(250.0, 550.0), -self.range(150.0, 450.0)), self.sign() * self.range(1.0, 4.0))
+                }
+                Throw::Cat { center, sit } => {
+                    let p = self.flyers[i].pos;
+                    if self.flyers[i].launch_at < sit - 0.05 {
+                        // Swatted off sideways.
+                        let side = if p.x < center.x { -1.0 } else { 1.0 };
+                        (vec2(side * self.range(900.0, 1300.0), -self.range(300.0, 600.0)), side * self.range(5.0, 10.0))
+                    } else {
+                        // Pushed out from under the cat as it settles.
+                        let away = (p - center).normalized();
+                        let away = if away.is_finite() { away } else { vec2(1.0, 0.0) };
+                        (away * self.range(450.0, 800.0) - vec2(0.0, self.range(50.0, 200.0)), self.sign() * self.range(1.0, 4.0))
+                    }
+                }
             },
         };
         let f = &mut self.flyers[i];
@@ -331,9 +385,22 @@ impl Celebration {
 
         let (g, half, bounds, floor) = (self.style.gravity(), self.card / 2.0, self.bounds, self.floor);
         let stamp_gap = self.card.x * 0.22;
+        let wind = match self.throw {
+            Throw::Wind { dir, .. } if self.style == Style::Blast => Some(dir),
+            _ => None,
+        };
         for f in self.flyers.iter_mut().filter(|f| f.launched && !f.done) {
             f.age += dt;
-            f.vel.y += g * dt;
+            if let Some(dir) = wind {
+                // Leaves: light, pushed along, swaying up and down.
+                let phase = f.card.0 as f32 * 1.7;
+                f.vel.x += dir * 380.0 * dt;
+                f.vel.y += (130.0 + (f.age * 4.5 + phase).sin() * 520.0) * dt;
+                f.vel *= 1.0 - 0.6 * dt;
+                f.spin += (f.age * 3.0 + phase).cos() * 2.0 * dt;
+            } else {
+                f.vel.y += g * dt;
+            }
             f.pos += f.vel * dt;
             f.angle += f.spin * dt;
             if self.style == Style::Cascade && f.pos.y + half.y > floor {
@@ -478,6 +545,7 @@ mod tests {
         let mut c = Celebration::blast(BlastSetup {
             cards: cards.clone(),
             throw: Throw::Radial { impact },
+            delays: None,
             card_size: vec2(100.0, 140.0),
             bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
             seed: 4,
@@ -512,6 +580,7 @@ mod tests {
             let c = Celebration::blast(BlastSetup {
                 cards: cards.clone(),
                 throw: Throw::Sweep { start_x, dir, speed: 2000.0 },
+                delays: None,
                 card_size: vec2(80.0, 112.0),
                 bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
                 seed: 2,
@@ -536,6 +605,7 @@ mod tests {
         let mut c = Celebration::blast(BlastSetup {
             cards,
             throw: Throw::Kick { origin: pos2(600.0, 880.0) },
+            delays: None,
             card_size: vec2(80.0, 112.0),
             bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
             seed: 3,
@@ -546,6 +616,45 @@ mod tests {
         }
         assert!(c.flyers.iter().all(|f| f.launched));
         assert!(c.flyers.iter().all(|f| f.vel.y < 0.0), "kicked cards head up");
+    }
+
+    /// Every rage throw must clear the table and finish, or the result box
+    /// would never appear.
+    #[test]
+    fn every_rage_throw_clears_the_table() {
+        let bounds = Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0));
+        let cards: Vec<(CardKey, bool, Pos2)> = (0..52)
+            .map(|i| ((1 + (i % 13) as u8, Suit::ALL[i % 4]), i % 3 == 0, pos2(150.0 + 120.0 * (i % 7) as f32, 150.0 + 40.0 * (i / 7) as f32)))
+            .collect();
+        let mut cat_delays = vec![2.2; 52];
+        cat_delays[0] = 0.95;
+        cat_delays[1] = 1.35;
+        let throws = [
+            (Throw::Flip { top: 0.0, bottom: 900.0, center_x: 600.0 }, None),
+            (Throw::Chop { seam_x: 600.0, gap: 120.0 }, None),
+            (Throw::Wind { start_x: -100.0, dir: 1.0, speed: 900.0 }, None),
+            (Throw::Wind { start_x: 1300.0, dir: -1.0, speed: 900.0 }, None),
+            (Throw::Cat { center: pos2(600.0, 450.0), sit: 2.15 }, Some(cat_delays)),
+        ];
+        for (throw, delays) in throws {
+            let mut c = Celebration::blast(BlastSetup {
+                cards: cards.clone(),
+                throw,
+                delays,
+                card_size: vec2(80.0, 112.0),
+                bounds,
+                seed: 7,
+            });
+            for _ in 0..(60 * 25) {
+                c.last -= std::time::Duration::from_millis(16);
+                c.step();
+                if c.finished() {
+                    break;
+                }
+            }
+            assert!(c.finished(), "{throw:?} never finished");
+            assert!(c.flyers.iter().all(|f| f.done && f.age < 14.0), "{throw:?}: a card stayed on screen");
+        }
     }
 
     #[test]

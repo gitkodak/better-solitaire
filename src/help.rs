@@ -48,10 +48,14 @@ pub enum MenuCommand {
     RagePunch,
     RageSweep,
     RageKick,
+    RageFlip,
+    RageChop,
+    RageWind,
+    RageCat,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 23] = [
+    const ALL: [MenuCommand; 27] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -75,6 +79,10 @@ impl MenuCommand {
         MenuCommand::RagePunch,
         MenuCommand::RageSweep,
         MenuCommand::RageKick,
+        MenuCommand::RageFlip,
+        MenuCommand::RageChop,
+        MenuCommand::RageWind,
+        MenuCommand::RageCat,
     ];
 
     /// The difficulty a level command selects.
@@ -114,6 +122,10 @@ impl MenuCommand {
             MenuCommand::RagePunch => "rage_punch",
             MenuCommand::RageSweep => "rage_sweep",
             MenuCommand::RageKick => "rage_kick",
+            MenuCommand::RageFlip => "rage_flip",
+            MenuCommand::RageChop => "rage_chop",
+            MenuCommand::RageWind => "rage_wind",
+            MenuCommand::RageCat => "rage_cat",
         }
     }
 
@@ -244,6 +256,10 @@ mod native {
                         &item(C::RagePunch, "Rage Quit: Punch", None),
                         &item(C::RageSweep, "Rage Quit: Sweep", None),
                         &item(C::RageKick, "Rage Quit: Kick", None),
+                        &item(C::RageFlip, "Rage Quit: Table Flip", None),
+                        &item(C::RageChop, "Rage Quit: Karate Chop", None),
+                        &item(C::RageWind, "Rage Quit: Gust of Wind", None),
+                        &item(C::RageCat, "Rage Quit: Cat", None),
                     ],
                 )
                 .ok()?;

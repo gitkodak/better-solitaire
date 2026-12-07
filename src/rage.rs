@@ -2,7 +2,7 @@
 
 use std::f32::consts::TAU;
 
-use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2, emath::Rot2, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, TextureId, Vec2, emath::Rot2, epaint::Mesh, pos2, vec2};
 
 use crate::cards::SplitMix64;
 
@@ -15,10 +15,18 @@ pub enum Style {
     Sweep,
     /// A boot kicks the table from below: it jumps and the cards fly up.
     Kick,
+    /// Hands flip the whole table up and over.
+    Flip,
+    /// A karate chop splits the table in two.
+    Chop,
+    /// A gust of wind blows the cards away like leaves.
+    Wind,
+    /// A cat jumps on the table and deals with the cards.
+    Cat,
 }
 
 impl Style {
-    pub const ALL: [Style; 3] = [Style::Punch, Style::Sweep, Style::Kick];
+    pub const ALL: [Style; 7] = [Style::Punch, Style::Sweep, Style::Kick, Style::Flip, Style::Chop, Style::Wind, Style::Cat];
 
     /// A word for the result box.
     pub fn flavour(self) -> &'static str {
@@ -26,8 +34,48 @@ impl Style {
             Style::Punch => "Wham.",
             Style::Sweep => "Swept clean.",
             Style::Kick => "Kicked over.",
+            Style::Flip => "Table flipped.",
+            Style::Chop => "Hi-yah!",
+            Style::Wind => "Gone with the wind.",
+            Style::Cat => "The cat has opinions.",
         }
     }
+
+    /// Stable name for the settings file.
+    pub fn id(self) -> &'static str {
+        match self {
+            Style::Punch => "punch",
+            Style::Sweep => "sweep",
+            Style::Kick => "kick",
+            Style::Flip => "flip",
+            Style::Chop => "chop",
+            Style::Wind => "wind",
+            Style::Cat => "cat",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Style> {
+        Style::ALL.into_iter().find(|s| s.id() == id)
+    }
+}
+
+/// Picks the next style from a shuffle bag: every style once, in random
+/// order, before any repeats, and a new bag never starts with the style
+/// that ended the last one. `bag` holds what is left of the current round.
+pub fn next_style(bag: &mut Vec<Style>, last: Option<Style>, rng: &mut SplitMix64) -> Style {
+    if bag.is_empty() {
+        let mut fresh = Style::ALL.to_vec();
+        for i in (1..fresh.len()).rev() {
+            fresh.swap(i, rng.below(i as u64 + 1) as usize);
+        }
+        // The bag is used from the end; keep `last` away from the end.
+        if fresh.len() > 1 && fresh.last().copied() == last {
+            let n = fresh.len();
+            fresh.swap(n - 1, rng.below(n as u64 - 1) as usize);
+        }
+        *bag = fresh;
+    }
+    bag.pop().expect("bag refilled above")
 }
 
 /// Speed of the sweeping arm, in points per second.
@@ -90,37 +138,347 @@ pub fn paint_kick(painter: &egui::Painter, area: Rect, card_w: f32, x: f32, t: f
     if t > KICK_HIT + KICK_HOLD + KICK_BACK {
         return false;
     }
-    let toe = pos2(x, area.bottom() + card_w * 0.4 - reach * up);
-    let rot = Rot2::from_angle(-0.35);
-    let at = |v: Vec2| toe + rot * v;
-    let (w, len) = (card_w * 1.1, card_w * 3.2);
-    let brown = Color32::from_rgb(92, 56, 30);
-    let edge = Color32::from_rgb(45, 26, 12);
-    // Shaft running down out of view, then the foot with its toe cap.
-    let shaft = vec![at(vec2(-w * 0.5, w * 0.6)), at(vec2(w * 0.35, w * 0.6)), at(vec2(w * 0.35, len)), at(vec2(-w * 0.5, len))];
-    painter.add(Shape::convex_polygon(shaft, brown, Stroke::new(2.0, edge)));
+    let tip = pos2(x, area.bottom() + card_w * 0.4 - reach * up);
+    // A side-on boot, toe pointing up and a little forward, drawn in its own
+    // frame: +y runs down the leg, the sole faces -x... then tilted.
+    let rot = Rot2::from_angle(0.3);
+    let u = card_w;
+    let at = |v: Vec2| tip + rot * (v * u);
+    let leather = Color32::from_rgb(110, 66, 34);
+    let edge = Color32::from_rgb(48, 28, 14);
+    let sole = Color32::from_rgb(30, 26, 24);
+    // Leg of the boot (shaft) running down out of view.
+    let shaft = vec![at(vec2(-0.05, 0.9)), at(vec2(0.75, 0.9)), at(vec2(0.8, 3.6)), at(vec2(-0.1, 3.6))];
+    painter.add(Shape::convex_polygon(shaft, leather, Stroke::new(2.0, edge)));
+    // Foot: from the heel (bottom right) up to the toe (top left).
     let foot = vec![
-        at(vec2(-w * 0.5, w * 0.7)),
-        at(vec2(-w * 0.55, w * 0.1)),
-        at(vec2(-w * 0.2, -w * 0.25)),
-        at(vec2(w * 0.55, -w * 0.15)),
-        at(vec2(w * 0.6, w * 0.35)),
-        at(vec2(w * 0.35, w * 0.7)),
+        at(vec2(0.75, 1.35)),
+        at(vec2(-0.05, 1.35)),
+        at(vec2(-0.35, 0.5)),
+        at(vec2(-0.3, 0.12)),
+        at(vec2(0.05, -0.02)),
+        at(vec2(0.45, 0.25)),
+        at(vec2(0.75, 0.9)),
     ];
-    painter.add(Shape::convex_polygon(foot, brown, Stroke::new(2.0, edge)));
-    // Sole on the striking face, with tread.
-    let sole = vec![at(vec2(-w * 0.2, -w * 0.25)), at(vec2(w * 0.55, -w * 0.15)), at(vec2(w * 0.5, -w * 0.32)), at(vec2(-w * 0.25, -w * 0.42))];
-    painter.add(Shape::convex_polygon(sole, Color32::from_rgb(28, 24, 22), Stroke::NONE));
-    for k in 0..4 {
-        let u = -0.1 + 0.18 * k as f32;
-        painter.line_segment([at(vec2(w * u, -w * 0.4)), at(vec2(w * (u + 0.05), -w * 0.22))], Stroke::new(1.5, Color32::from_gray(70)));
+    painter.add(Shape::convex_polygon(foot, leather, Stroke::new(2.0, edge)));
+    // Rounded toe cap.
+    painter.circle(at(vec2(-0.12, 0.18)), u * 0.24, leather, Stroke::new(2.0, edge));
+    // Thick sole along the striking (left) side, with a heel block.
+    let sole_poly = vec![at(vec2(-0.32, 0.12)), at(vec2(-0.2, 0.0)), at(vec2(-0.05, 0.05)), at(vec2(-0.18, 0.2)), at(vec2(-0.45, 0.55))];
+    painter.add(Shape::convex_polygon(sole_poly, sole, Stroke::NONE));
+    let heel = vec![at(vec2(-0.48, 0.55)), at(vec2(-0.3, 0.55)), at(vec2(-0.12, 1.35)), at(vec2(-0.3, 1.35))];
+    painter.add(Shape::convex_polygon(heel, sole, Stroke::NONE));
+    // Laces up the front of the shaft and a pull tab at the top.
+    for k in 0..5 {
+        let yy = 0.55 + 0.38 * k as f32;
+        painter.line_segment([at(vec2(0.45, yy)), at(vec2(0.78, yy + 0.08))], Stroke::new(2.0, Color32::from_rgb(222, 205, 160)));
     }
-    // Laces.
-    for k in 0..4 {
-        let yy = w * (0.75 + 0.45 * k as f32);
-        painter.line_segment([at(vec2(-w * 0.3, yy)), at(vec2(w * 0.15, yy - w * 0.1))], Stroke::new(2.0, Color32::from_rgb(210, 190, 150)));
-    }
+    painter.line_segment([at(vec2(-0.05, 0.9)), at(vec2(0.75, 0.9))], Stroke::new(3.0, edge));
     true
+}
+
+// ---------------------------------------------------------------------
+// Table flip
+
+/// When the hands start lifting, and how long the flip takes (seconds).
+pub const FLIP_START: f32 = 0.18;
+pub const FLIP_TIME: f32 = 0.75;
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How far the table has turned over, 0 to PI.
+pub fn flip_angle(t: f32) -> f32 {
+    smoothstep((t - FLIP_START) / FLIP_TIME) * std::f32::consts::PI
+}
+
+fn paint_floor(painter: &egui::Painter, area: Rect) {
+    painter.rect_filled(area, 0.0, Color32::from_rgb(58, 42, 30));
+    let plank = area.height() / 7.0;
+    let mut y = area.top() + plank;
+    while y < area.bottom() {
+        painter.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(2.0, Color32::from_rgb(40, 28, 20)));
+        y += plank;
+    }
+}
+
+/// A textured quad from four corners (clockwise from top left) and its UVs.
+fn quad(painter: &egui::Painter, tex: TextureId, pts: [Pos2; 4], uv: [Pos2; 4], tint: Color32) {
+    let mut mesh = Mesh::with_texture(tex);
+    for (p, t) in pts.iter().zip(uv) {
+        mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: t, color: tint });
+    }
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Draws the table flipping up and over its far edge, in place of the
+/// normal table. `felt` is the table texture repeated every `tile` points.
+pub fn paint_flip_table(painter: &egui::Painter, area: Rect, felt: TextureId, tile: f32, t: f32) {
+    paint_floor(painter, area);
+    let a = flip_angle(t);
+    if a >= std::f32::consts::PI - 0.02 {
+        return;
+    }
+    let (w, h) = (area.width(), area.height());
+    let near_y = area.top() + h * a.cos();
+    let spread = w * 0.5 * (1.0 + 0.35 * a.sin());
+    let cx = area.center().x;
+    let pts = [area.left_top(), area.right_top(), pos2(cx + spread, near_y), pos2(cx - spread, near_y)];
+    let (u, v) = (w / tile, h / tile);
+    if a.cos() >= 0.0 {
+        // Felt side, darkening as it tilts away from the light.
+        let shade = (255.0 * (0.55 + 0.45 * a.cos())) as u8;
+        let uv = [pos2(0.0, 0.0), pos2(u, 0.0), pos2(u, v), pos2(0.0, v)];
+        quad(painter, felt, pts, uv, Color32::from_rgb(shade, shade, shade));
+    } else {
+        // Underside: plain wood.
+        let wood = Color32::from_rgb(120, 82, 48);
+        painter.add(Shape::convex_polygon(pts.to_vec(), wood, Stroke::new(2.0, Color32::from_rgb(70, 46, 26))));
+    }
+}
+
+/// The two hands gripping the near edge of the flipping table.
+pub fn paint_flip_hands(painter: &egui::Painter, area: Rect, card_w: f32, t: f32) {
+    let a = flip_angle(t);
+    if a > 2.0 {
+        return;
+    }
+    let rise = smoothstep(t / FLIP_START);
+    let near_y = area.top() + area.height() * a.cos();
+    let spread = area.width() * 0.5 * (1.0 + 0.35 * a.sin());
+    let y = if t < FLIP_START { area.bottom() + card_w * (1.0 - rise) } else { near_y };
+    for side in [-1.0, 1.0] {
+        let x = area.center().x + side * (spread - card_w * 1.2);
+        paint_hand(painter, pos2(x, y), card_w * 0.5, side);
+    }
+}
+
+fn paint_hand(painter: &egui::Painter, at: Pos2, r: f32, side: f32) {
+    // Palm below the edge, fingers curled over it.
+    capsule(painter, at + vec2(0.0, r * 1.2), at + vec2(-side * r * 0.4, r * 3.5), r * 1.1, SLEEVE, Color32::from_rgb(30, 50, 90));
+    painter.circle(at + vec2(0.0, r * 0.6), r, SKIN, Stroke::new(2.0, SKIN_EDGE));
+    for k in 0..4 {
+        let fx = at.x + (k as f32 - 1.5) * r * 0.48;
+        painter.circle(pos2(fx, at.y - r * 0.15), r * 0.26, SKIN, Stroke::new(1.5, SKIN_EDGE));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Karate chop
+
+/// The hand lands, then the halves part for SPLIT_TIME.
+pub const CHOP_HIT: f32 = 0.16;
+pub const SPLIT_TIME: f32 = 0.55;
+
+/// The jagged split line, top to bottom, as x offsets from the chop.
+pub fn chop_seam(seed: u64, area: Rect, card_w: f32) -> Vec<Pos2> {
+    let mut rng = SplitMix64::new(seed);
+    let steps = 14;
+    (0..=steps)
+        .map(|i| {
+            let y = area.top() + area.height() * i as f32 / steps as f32;
+            let jitter = if i == 0 || i == steps { 0.0 } else { (unit(&mut rng) - 0.5) * card_w * 0.5 };
+            pos2(jitter, y)
+        })
+        .collect()
+}
+
+/// How far apart the halves have moved, 0 to 1.
+fn split(t: f32) -> f32 {
+    smoothstep((t - CHOP_HIT) / SPLIT_TIME)
+}
+
+/// Draws the table split at `x` (the seam is offsets from it), in place of
+/// the normal table.
+pub fn paint_chop_table(painter: &egui::Painter, area: Rect, felt: TextureId, tile: f32, x: f32, seam: &[Pos2], t: f32) {
+    let s = split(t);
+    if s <= 0.0 {
+        return; // Still whole: the normal table is drawn.
+    }
+    paint_floor(painter, area);
+    for side in [-1.0f32, 1.0] {
+        // Each half slides out and tips a little about its outer bottom corner.
+        let pivot = if side < 0.0 { area.left_bottom() } else { area.right_bottom() };
+        let rot = Rot2::from_angle(side * s * 0.07);
+        let shift = vec2(side * s * area.width() * 0.06, s * area.height() * 0.03);
+        let place = |p: Pos2| pivot + rot * (p - pivot) + shift;
+        // The half as a strip of quads along the seam, so its inner edge is jagged.
+        for pair in seam.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (inner_a, inner_b) = (pos2(x + a.x, a.y), pos2(x + b.x, b.y));
+            let (outer_a, outer_b) = if side < 0.0 {
+                (pos2(area.left(), a.y), pos2(area.left(), b.y))
+            } else {
+                (pos2(area.right(), a.y), pos2(area.right(), b.y))
+            };
+            let pts = [outer_a, inner_a, inner_b, outer_b];
+            let uv = pts.map(|p| pos2((p.x - area.left()) / tile, (p.y - area.top()) / tile));
+            quad(painter, felt, pts.map(place), uv, Color32::WHITE);
+        }
+        let edge: Vec<Pos2> = seam.iter().map(|p| place(pos2(x + p.x, p.y))).collect();
+        painter.add(Shape::line(edge, Stroke::new(3.0, Color32::from_rgb(20, 40, 26))));
+    }
+}
+
+/// The flat hand coming down edge-first on `x`, then lifting away.
+pub fn paint_chop_hand(painter: &egui::Painter, area: Rect, card_w: f32, x: f32, t: f32) {
+    let hit_y = area.top() + area.height() * 0.45;
+    let y = if t < CHOP_HIT {
+        let k = smoothstep(t / CHOP_HIT);
+        area.top() - card_w * 3.0 + (hit_y - area.top() + card_w * 3.0) * k
+    } else {
+        let back = ((t - CHOP_HIT - 0.15) / 0.3).clamp(0.0, 1.0);
+        hit_y - back * (hit_y - area.top() + card_w * 4.0)
+    };
+    if t > CHOP_HIT + 0.5 {
+        return;
+    }
+    let w = card_w * 0.5;
+    // Forearm up out of view, then the flat hand with its edge down.
+    capsule(painter, pos2(x + w * 0.2, y - card_w * 1.0), pos2(x + w * 0.6, y - card_w * 3.5), w * 1.2, SLEEVE, Color32::from_rgb(30, 50, 90));
+    let hand = vec![pos2(x - w * 0.35, y), pos2(x + w * 0.35, y), pos2(x + w * 0.55, y - card_w * 1.2), pos2(x - w * 0.15, y - card_w * 1.25)];
+    painter.add(Shape::convex_polygon(hand, SKIN, Stroke::new(2.0, SKIN_EDGE)));
+    // Thumb tucked along the side.
+    capsule(painter, pos2(x + w * 0.4, y - card_w * 0.9), pos2(x + w * 0.55, y - card_w * 0.5), w * 0.3, SKIN, SKIN_EDGE);
+    if (CHOP_HIT..CHOP_HIT + 0.2).contains(&t) {
+        // Impact lines.
+        for k in [-1.0, 1.0] {
+            for j in 0..3 {
+                let a = pos2(x + k * w * (0.9 + 0.5 * j as f32), hit_y - card_w * 0.1 * j as f32);
+                painter.line_segment([a, a + vec2(k * w * 0.8, -w * 0.4)], Stroke::new(2.5, Color32::from_white_alpha(170)));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Gust of wind
+
+pub const WIND_SPEED: f32 = 900.0;
+
+/// Wavy wind lines blowing across from `start_x` in direction `dir`.
+/// Returns false once they have blown past.
+pub fn paint_wind(painter: &egui::Painter, area: Rect, card_w: f32, start_x: f32, dir: f32, t: f32) -> bool {
+    let front = start_x + dir * WIND_SPEED * t;
+    let mut any = false;
+    for k in 0..9 {
+        let lag = (k as f32 * 0.37).fract() * card_w * 4.0 + k as f32 * card_w * 0.2;
+        let head = front - dir * lag;
+        let len = card_w * (2.0 + (k % 3) as f32);
+        let y = area.top() + area.height() * (0.12 + 0.09 * k as f32);
+        if (dir > 0.0 && head - len > area.right()) || (dir < 0.0 && head + len < area.left()) {
+            continue;
+        }
+        any = true;
+        let pts: Vec<Pos2> = (0..=16)
+            .map(|i| {
+                let f = i as f32 / 16.0;
+                let px = head - dir * len * f;
+                pos2(px, y + (f * 9.0 + t * 8.0 + k as f32).sin() * card_w * 0.12)
+            })
+            .collect();
+        painter.add(Shape::line(pts, Stroke::new(2.5, Color32::from_white_alpha(110))));
+    }
+    any || t < 0.2
+}
+
+// ---------------------------------------------------------------------
+// Cat
+
+/// Cat timeline (seconds): leap in, three swats, sit.
+pub const CAT_LAND: f32 = 0.6;
+pub const CAT_SWATS: [f32; 3] = [0.95, 1.35, 1.75];
+pub const CAT_SIT: f32 = 2.15;
+
+const FUR: Color32 = Color32::from_rgb(232, 145, 62);
+const FUR_DARK: Color32 = Color32::from_rgb(170, 92, 34);
+
+fn ellipse(center: Pos2, rx: f32, ry: f32, angle: f32) -> Vec<Pos2> {
+    let rot = Rot2::from_angle(angle);
+    (0..24)
+        .map(|i| {
+            let a = i as f32 / 24.0 * std::f32::consts::TAU;
+            center + rot * vec2(a.cos() * rx, a.sin() * ry)
+        })
+        .collect()
+}
+
+/// The cat: leaps from the `from` side (-1 left, +1 right) to `spot`, swats
+/// three times (paw reaching toward `swat_dirs`), then sits for good.
+pub fn paint_cat(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, from: f32, swat_dirs: [f32; 3], t: f32) {
+    let u = card_w * 0.9;
+    let start = pos2(if from < 0.0 { area.left() - u * 3.0 } else { area.right() + u * 3.0 }, area.bottom() - u);
+    // Leap: an arc from off the table edge to the spot.
+    let (body, facing) = if t < CAT_LAND {
+        let k = t / CAT_LAND;
+        let p = start.lerp(spot, k) - vec2(0.0, (k * std::f32::consts::PI).sin() * area.height() * 0.35);
+        (p, -from)
+    } else {
+        (spot, -from)
+    };
+    // Which swat is happening, and how far the paw is out (0..1..0).
+    let swat = CAT_SWATS
+        .iter()
+        .enumerate()
+        .find(|(_, s)| (**s - 0.12..**s + 0.18).contains(&t))
+        .map(|(i, s)| (swat_dirs[i], 1.0 - ((t - s) / 0.15).abs().min(1.0)));
+    let sitting = smoothstep((t - CAT_SIT) / 0.3);
+    let landing = if (CAT_LAND..CAT_LAND + 0.2).contains(&t) { ((t - CAT_LAND) / 0.2 * std::f32::consts::PI).sin() * 0.15 } else { 0.0 };
+    let stroke = Stroke::new(2.0, FUR_DARK);
+
+    // Tail: swishes once sitting.
+    let swish = (t * 3.0).sin() * 0.6 * sitting;
+    let tail_base = body + vec2(-facing * u * 1.1, -u * 0.1);
+    let tail: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let f = i as f32 / 12.0;
+            tail_base + vec2(-facing * u * (0.2 + 0.9 * f), -u * (1.4 * f) + (f * 3.0 + swish).sin() * u * 0.35)
+        })
+        .collect();
+    painter.add(Shape::line(tail, Stroke::new(u * 0.28, FUR)));
+
+    // Body: long when standing, upright when sitting; squashes on landing.
+    let (rx, ry) = (u * (1.25 - 0.45 * sitting), u * (0.7 + 0.35 * sitting) * (1.0 - landing));
+    let body_c = body - vec2(0.0, ry * 0.2 * sitting);
+    painter.add(Shape::convex_polygon(ellipse(body_c, rx, ry, 0.0), FUR, stroke));
+    for k in 0..3 {
+        let sx = body_c.x + (k as f32 - 1.0) * rx * 0.45;
+        painter.line_segment([pos2(sx, body_c.y - ry * 0.9), pos2(sx - facing * u * 0.1, body_c.y - ry * 0.35)], Stroke::new(3.0, FUR_DARK));
+    }
+    // Legs (front and back) unless mid-leap.
+    if t >= CAT_LAND {
+        for k in [-0.7, 0.7] {
+            let lx = body_c.x + k * rx;
+            painter.line_segment([pos2(lx, body_c.y + ry * 0.6), pos2(lx, body_c.y + ry * 1.05)], Stroke::new(u * 0.22, FUR));
+        }
+    }
+    // Swatting paw reaching out toward a card.
+    if let Some((dir, reach)) = swat {
+        let shoulder = body_c + vec2(dir * rx * 0.6, -ry * 0.2);
+        let paw = shoulder + vec2(dir * u * (0.4 + 1.3 * reach), -u * 0.3 * reach);
+        painter.line_segment([shoulder, paw], Stroke::new(u * 0.24, FUR));
+        painter.circle(paw, u * 0.16, FUR, stroke);
+    }
+    // Head with ears, eyes, nose.
+    let head = body_c + vec2(facing * rx * 0.85, -ry * (0.9 + 0.4 * sitting));
+    for side in [-1.0, 1.0] {
+        let ear = vec![head + vec2(side * u * 0.42, -u * 0.25), head + vec2(side * u * 0.12, -u * 0.45), head + vec2(side * u * 0.38, -u * 0.8)];
+        painter.add(Shape::convex_polygon(ear, FUR, stroke));
+    }
+    painter.circle(head, u * 0.5, FUR, stroke);
+    for side in [-1.0, 1.0] {
+        let eye = head + vec2(facing * u * 0.12 + side * u * 0.18, -u * 0.05);
+        painter.circle_filled(eye, u * 0.07, Color32::from_rgb(40, 90, 40));
+        painter.circle_filled(eye, u * 0.03, Color32::BLACK);
+    }
+    painter.circle_filled(head + vec2(facing * u * 0.12, u * 0.14), u * 0.05, Color32::from_rgb(220, 110, 120));
+    for side in [-1.0, 1.0] {
+        let w0 = head + vec2(facing * u * 0.12 + side * u * 0.1, u * 0.18);
+        painter.line_segment([w0, w0 + vec2(side * u * 0.45, -u * 0.05)], Stroke::new(1.0, Color32::from_gray(240)));
+    }
 }
 
 fn capsule(painter: &egui::Painter, a: Pos2, b: Pos2, width: f32, fill: Color32, edge: Color32) {
@@ -200,6 +558,29 @@ fn grow(out: &mut Vec<Vec<Vec2>>, rng: &mut SplitMix64, start: Vec2, angle: f32,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shuffle_bag_never_repeats_back_to_back_and_uses_every_style() {
+        let mut rng = SplitMix64::new(9);
+        let (mut bag, mut last) = (Vec::new(), None);
+        let mut picks = Vec::new();
+        for _ in 0..Style::ALL.len() * 50 {
+            let s = next_style(&mut bag, last, &mut rng);
+            assert_ne!(Some(s), last, "same style twice in a row");
+            picks.push(s);
+            last = Some(s);
+        }
+        // Each round of the bag holds every style exactly once.
+        for round in picks.chunks(Style::ALL.len()) {
+            let mut r = round.to_vec();
+            r.sort_by_key(|s| s.id());
+            r.dedup();
+            assert_eq!(r.len(), Style::ALL.len());
+        }
+        for s in Style::ALL {
+            assert_eq!(Style::from_id(s.id()), Some(s));
+        }
+    }
 
     #[test]
     fn limbs_leave_the_table_when_done() {
