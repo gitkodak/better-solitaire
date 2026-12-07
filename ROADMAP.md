@@ -32,6 +32,11 @@
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
+- **Difficulty levels**: Easy, Medium, Hard (all proven winnable) and Classic
+  (random shuffle). Graded by a simple hidden-information player's average
+  progress over 20 games, with per-draw-mode cut-offs set from measured
+  distributions (balanced roughly 30/35/35). Built-in bank of 400 deals
+  per level and draw mode (data/deals.txt) so games start instantly
 - The player's own picture as the table: file picker or drag and drop;
   Stretch, Fill (keeps shape, crops) or Tile; copied into the settings
   folder so the original can move
@@ -40,15 +45,6 @@
 
 ## Planned
 
-- **Difficulty selection**:
-  - Easy: proven winnable, short and mostly greedy solution
-  - Medium: proven winnable, needs some planning
-  - Hard: proven winnable, needs deep lookahead (draw from a pre-solved bank,
-    since hard winnable deals are the ones the solver needs the most effort
-    to prove)
-  - Dangerous: a raw random shuffle with no guarantee of a win, like classic
-    Windows Solitaire; the danger is part of the game
-- Graded deal bank so new games start instantly
 - **Winnability, as decided 2026-12-07** (see HELP.md for the player-facing
   version once built):
   - No always-on "still winnable?" indicator; it would spoil the game.
@@ -76,6 +72,12 @@
 - **Rage quit variations**: different animations and different ways to
   throw the cards, picked at random: e.g. a hand and arm swiping across the
   table, a foot kicking the cards, alongside the current punch
+- **More game types**: a small, curated set of other solitaires (not a
+  giant collection like AisleRiot), e.g. Spider (1, 2 and 4 suits),
+  FreeCell, Pyramid, TriPeaks, Yukon. Each needs its own rules, layout and
+  hint logic; the solver, winnability and difficulty grading would be
+  adapted per game where it makes sense (FreeCell deals are almost always
+  winnable, Spider and Yukon need their own solvers)
 - App icon; Linux and Windows packaging
 - Reduce the solver's Unknown rate further. At 2M positions over 500 deals:
   draw-one 10%, draw-three 13% (down from 14% and 19% after the run-split

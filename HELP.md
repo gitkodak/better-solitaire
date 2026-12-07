@@ -31,6 +31,24 @@ suit, in order from Ace up to King.
 The setting applies to your next game. If you have not moved yet, it switches
 the current deal straight away.
 
+## Difficulty
+
+Pick a level in the toolbar (or in the Game menu on a Mac):
+
+- **Easy**: always winnable. Straightforward play usually gets there.
+- **Medium**: always winnable, but it takes some care.
+- **Hard**: always winnable, but only with real planning.
+- **Classic**: a random shuffle, like classic solitaire. It might not be
+  winnable at all.
+
+How the levels are decided: every Easy, Medium and Hard deal has been proven
+winnable by the game's solver. Then a simple computer player, one that can
+only see what you can see, plays each deal many times. The further it tends
+to get, the easier the deal. Draw 1 and draw 3 are graded separately.
+
+Like the draw setting, a new level applies to your next game, or straight
+away if you have not moved yet.
+
 ## Moving cards
 
 - **Click** a card to send it to the best spot: its foundation if it fits
@@ -97,7 +115,8 @@ the game was already lost (or never winnable at all).
 On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
-- **Game**: New Game, Undo, Hint, Rage Quit, Draw 1 or Draw 3.
+- **Game**: New Game, Undo, Hint, Rage Quit, Draw 1 or Draw 3, and the
+  difficulty level.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
@@ -137,14 +156,11 @@ Red suits use a bright red so they stand out clearly from black ones.
 
 ## Deal numbers
 
-Every game shows its deal number in the toolbar. The same number always
-produces the same deal.
+Every game shows its deal number and level in the toolbar. The same number
+always produces the same deal.
 
 ## Coming soon
 
-- **Difficulty levels**: Easy, Medium, and Hard deals are always winnable,
-  graded by how hard the win is to find. Dangerous is a plain random shuffle,
-  like classic solitaire, and might not be winnable at all.
 - **Finding out afterward**: when a game ends, you will learn whether the deal
   was winnable, and whether your play made it unwinnable along the way.
 - **"Am I stuck?"**: once you have played for a while, you can ask whether

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::art::{Back, Deck};
 use crate::backgrounds::Background;
+use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
 
 /// How a custom picture covers the table.
@@ -42,6 +43,7 @@ pub enum Table {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub draw_mode: DrawMode,
+    pub difficulty: Difficulty,
     pub card_w: f32,
     pub anim_ms: f32,
     pub celebrate_outside: bool,
@@ -57,6 +59,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             draw_mode: DrawMode::One,
+            difficulty: Difficulty::Medium,
             card_w: 100.0,
             anim_ms: 180.0,
             celebrate_outside: true,
@@ -88,6 +91,12 @@ const BACKGROUNDS: [(Background, &str); 6] = [
     (Background::Slate, "slate"),
     (Background::Casino, "casino"),
 ];
+const DIFFICULTIES: [(Difficulty, &str); 4] = [
+    (Difficulty::Easy, "easy"),
+    (Difficulty::Medium, "medium"),
+    (Difficulty::Hard, "hard"),
+    (Difficulty::Classic, "classic"),
+];
 const MODES: [(PictureMode, &str); 3] =
     [(PictureMode::Stretch, "stretch"), (PictureMode::Fill, "fill"), (PictureMode::Tile, "tile")];
 
@@ -108,6 +117,7 @@ impl Settings {
         let mut out = format!(
             "# Better Solitaire settings\n\
              draw = {}\n\
+             difficulty = {}\n\
              card_width = {}\n\
              animation_ms = {}\n\
              celebrate_outside = {}\n\
@@ -116,6 +126,7 @@ impl Settings {
              table = {table}\n\
              picture_mode = {}\n",
             if self.draw_mode == DrawMode::Three { 3 } else { 1 },
+            name_of(&DIFFICULTIES, self.difficulty),
             self.card_w,
             self.anim_ms,
             self.celebrate_outside,
@@ -159,6 +170,7 @@ impl Settings {
                         s.celebrate_outside = v;
                     }
                 }
+                "difficulty" => s.difficulty = parse_name(&DIFFICULTIES, value).unwrap_or(s.difficulty),
                 "deck" => s.deck = parse_name(&DECKS, value).unwrap_or(s.deck),
                 "back" => s.back = parse_name(&BACKS, value).unwrap_or(s.back),
                 "table" => {
@@ -223,6 +235,7 @@ mod tests {
     fn every_choice() -> Settings {
         Settings {
             draw_mode: DrawMode::Three,
+            difficulty: Difficulty::Hard,
             card_w: 137.5,
             anim_ms: 0.0,
             celebrate_outside: false,

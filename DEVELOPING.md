@@ -63,6 +63,16 @@ These are ignored tests, run explicitly:
 - `cargo test --release solver_stats -- --ignored --nocapture`: the
   500-deal benchmark quoted in ROADMAP.md.
 
+## Difficulty and the deal bank
+
+- `cargo test --release difficulty_stats -- --ignored --nocapture` shows how
+  the simple player's "ease" spreads over winnable deals and how many land in
+  each level with the current cut-offs (in src/difficulty.rs).
+- `cargo test --release generate_deal_bank -- --ignored --nocapture`
+  regenerates data/deals.txt (400 deals per level and draw mode; about a
+  minute on a multi-core machine). Deal numbers never change meaning, so an
+  existing bank stays valid unless the grading itself changes.
+
 ## Art review sheets
 
 - `SHEET=/path/cards.png cargo test contact_sheet -- --ignored`: every card

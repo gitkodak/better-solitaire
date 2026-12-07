@@ -3,6 +3,8 @@
 
 use eframe::egui::{self, RichText, text::LayoutJob, TextFormat, FontId};
 
+use crate::difficulty::Difficulty;
+
 pub const HELP_MD: &str = include_str!("../HELP.md");
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -36,10 +38,14 @@ pub enum MenuCommand {
     PreviewCelebration,
     BiggerCards,
     SmallerCards,
+    LevelEasy,
+    LevelMedium,
+    LevelHard,
+    LevelClassic,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 13] = [
+    const ALL: [MenuCommand; 17] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -53,7 +59,22 @@ impl MenuCommand {
         MenuCommand::PreviewCelebration,
         MenuCommand::BiggerCards,
         MenuCommand::SmallerCards,
+        MenuCommand::LevelEasy,
+        MenuCommand::LevelMedium,
+        MenuCommand::LevelHard,
+        MenuCommand::LevelClassic,
     ];
+
+    /// The difficulty a level command selects.
+    pub fn level(self) -> Option<Difficulty> {
+        match self {
+            MenuCommand::LevelEasy => Some(Difficulty::Easy),
+            MenuCommand::LevelMedium => Some(Difficulty::Medium),
+            MenuCommand::LevelHard => Some(Difficulty::Hard),
+            MenuCommand::LevelClassic => Some(Difficulty::Classic),
+            _ => None,
+        }
+    }
 
     /// Stable menu item id.
     fn id(self) -> &'static str {
@@ -71,6 +92,10 @@ impl MenuCommand {
             MenuCommand::PreviewCelebration => "preview_celebration",
             MenuCommand::BiggerCards => "bigger_cards",
             MenuCommand::SmallerCards => "smaller_cards",
+            MenuCommand::LevelEasy => "level_easy",
+            MenuCommand::LevelMedium => "level_medium",
+            MenuCommand::LevelHard => "level_hard",
+            MenuCommand::LevelClassic => "level_classic",
         }
     }
 
@@ -86,6 +111,7 @@ pub use native::NativeMenu;
 #[cfg(target_os = "macos")]
 mod native {
     use super::MenuCommand;
+    use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
     use eframe::egui;
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -106,8 +132,9 @@ mod native {
         undo: MenuItem,
         draw_one: CheckMenuItem,
         draw_three: CheckMenuItem,
+        levels: Vec<(Difficulty, CheckMenuItem)>,
         /// Last state pushed to AppKit, so it is only touched on change.
-        shown: Option<(bool, DrawMode)>,
+        shown: Option<(bool, DrawMode, Difficulty)>,
     }
 
     impl NativeMenu {
@@ -136,6 +163,14 @@ mod native {
             let undo = item(C::Undo, "Undo", Some("CmdOrCtrl+Z"));
             let draw_one = check(C::DrawOne, "Draw 1", true);
             let draw_three = check(C::DrawThree, "Draw 3", false);
+            let levels: Vec<(Difficulty, CheckMenuItem)> = [C::LevelEasy, C::LevelMedium, C::LevelHard, C::LevelClassic]
+                .into_iter()
+                .map(|c| {
+                    let d = c.level().expect("level command");
+                    let text = if d == Difficulty::Classic { "Classic (random deal)" } else { d.name() };
+                    (d, check(c, text, false))
+                })
+                .collect();
             let game = Submenu::with_items(
                 "Game",
                 true,
@@ -148,6 +183,11 @@ mod native {
                     &sep(),
                     &draw_one,
                     &draw_three,
+                    &sep(),
+                    &levels[0].1,
+                    &levels[1].1,
+                    &levels[2].1,
+                    &levels[3].1,
                 ],
             )
             .ok()?;
@@ -193,7 +233,7 @@ mod native {
                     ctx.request_repaint();
                 }
             })));
-            Some(NativeMenu { _menu: menu, rx, undo, draw_one, draw_three, shown: None })
+            Some(NativeMenu { _menu: menu, rx, undo, draw_one, draw_three, levels, shown: None })
         }
 
         pub fn poll(&self) -> Option<MenuCommand> {
@@ -201,11 +241,14 @@ mod native {
         }
 
         /// Keeps enabled and checked states in step with the game.
-        pub fn sync(&mut self, can_undo: bool, draw: DrawMode) {
-            if self.shown == Some((can_undo, draw)) {
+        pub fn sync(&mut self, can_undo: bool, draw: DrawMode, level: Difficulty) {
+            if self.shown == Some((can_undo, draw, level)) {
                 return;
             }
-            self.shown = Some((can_undo, draw));
+            self.shown = Some((can_undo, draw, level));
+            for (d, item) in &self.levels {
+                item.set_checked(*d == level);
+            }
             self.undo.set_enabled(can_undo);
             self.draw_one.set_checked(draw == DrawMode::One);
             self.draw_three.set_checked(draw == DrawMode::Three);

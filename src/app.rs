@@ -14,6 +14,8 @@ use crate::anim::{CardKey, Tweens, key};
 use crate::art;
 use crate::backgrounds::{self, Background};
 use crate::cards::{Card, SplitMix64, Suit};
+use crate::deal_bank;
+use crate::difficulty::Difficulty;
 use crate::celebrate::{BlastSetup, Celebration, Setup, Style};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::help::{self, MenuCommand};
@@ -344,6 +346,9 @@ pub struct SolitaireApp {
     game: Game,
     /// Mode for the next deal; can differ from the current game's mode.
     draw_mode: DrawMode,
+    /// Level for the next deal, and the level of the deal being played.
+    difficulty: Difficulty,
+    game_difficulty: Difficulty,
     card_w: f32,
     /// Card move duration; 0 means instant.
     anim_ms: f32,
@@ -406,6 +411,15 @@ fn fmt_time(d: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// A deal number for the chosen level: from the graded bank for Easy,
+/// Medium and Hard, a random shuffle for Classic (or if the bank is empty).
+fn deal_for(mode: DrawMode, level: Difficulty, rng: &mut SplitMix64, last: u64) -> (u64, Difficulty) {
+    match deal_bank::pick(mode, level, rng, last) {
+        Some(seed) => (seed, level),
+        None => (1 + rng.below(999_999_999), Difficulty::Classic),
+    }
+}
+
 /// A finished-but-not-won board for checking the end-of-game animations:
 /// `BETTER_SOLITAIRE_DEMO=win`. (`BETTER_SOLITAIRE_DEMO=hint` opens a deal
 /// and asks for a hint; `=rage` rage quits once the deal has landed.)
@@ -424,7 +438,10 @@ impl SolitaireApp {
         let settings_dir = if demo.is_empty() { settings::config_dir() } else { None };
         let saved = settings_dir.as_deref().map(settings::load).unwrap_or_default();
         let draw_mode = saved.draw_mode;
-        let mut game = Game::new(random_seed(), draw_mode);
+        let difficulty = saved.difficulty;
+        let mut rng = SplitMix64::new(random_seed());
+        let (seed, game_difficulty) = deal_for(draw_mode, difficulty, &mut rng, 0);
+        let mut game = Game::new(seed, draw_mode);
         match demo.as_str() {
             "win" => game.board = demo_win_board(),
             // A deal where the first winning line starts in the stock.
@@ -433,6 +450,8 @@ impl SolitaireApp {
         }
         SolitaireApp {
             game,
+            difficulty,
+            game_difficulty,
             draw_mode,
             card_w: saved.card_w.clamp(MIN_CARD_W, MAX_CARD_W),
             anim_ms: saved.anim_ms.min(MAX_ANIM_MS),
@@ -446,7 +465,7 @@ impl SolitaireApp {
             pending_deal_anim: true,
             celebration: None,
             celebrated: false,
-            rng: SplitMix64::new(random_seed()),
+            rng,
             root_made_opaque: false,
             hint_job: None,
             hint: None,
@@ -479,6 +498,7 @@ impl SolitaireApp {
     fn current_settings(&self) -> Settings {
         Settings {
             draw_mode: self.draw_mode,
+            difficulty: self.difficulty,
             card_w: self.card_w,
             anim_ms: self.anim_ms,
             celebrate_outside: self.celebrate_outside,
@@ -526,7 +546,9 @@ impl SolitaireApp {
     }
 
     fn new_game(&mut self) {
-        self.game = Game::new(random_seed(), self.draw_mode);
+        let (seed, level) = deal_for(self.draw_mode, self.difficulty, &mut self.rng, self.game.seed);
+        self.game = Game::new(seed, self.draw_mode);
+        self.game_difficulty = level;
         self.timer = Timer::default();
         self.drag = None;
         self.tweens.clear();
@@ -981,7 +1003,21 @@ impl SolitaireApp {
             if mode != self.draw_mode {
                 self.set_draw_mode(mode);
             }
-            if self.draw_mode != self.game.draw_mode {
+            ui.separator();
+            let mut level = self.difficulty;
+            egui::ComboBox::from_id_salt("difficulty")
+                .selected_text(level.name())
+                .show_ui(ui, |ui| {
+                    for d in Difficulty::ALL {
+                        ui.selectable_value(&mut level, d, d.name()).on_hover_text(d.describe());
+                    }
+                })
+                .response
+                .on_hover_text(self.difficulty.describe());
+            if level != self.difficulty {
+                self.set_difficulty(level);
+            }
+            if self.draw_mode != self.game.draw_mode || self.difficulty != self.game_difficulty {
                 ui.weak("(next game)");
             }
             ui.separator();
@@ -1013,7 +1049,7 @@ impl SolitaireApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let secs = self.timer.elapsed().as_secs();
                 let score = scoring::display_score(self.game.score, secs, self.game.board.is_won());
-                ui.weak(format!("Deal #{}", self.game.seed));
+                ui.weak(format!("Deal #{} ({})", self.game.seed, self.game_difficulty.name()));
                 ui.separator();
                 ui.label(format!("Score {score}"));
                 ui.separator();
@@ -1266,12 +1302,20 @@ impl SolitaireApp {
         false
     }
 
+    /// Draw mode and difficulty apply to the next game, or straight away if
+    /// nothing has been played yet. (Levels are graded per draw mode, so
+    /// either change means a fresh deal.)
     fn set_draw_mode(&mut self, mode: DrawMode) {
         self.draw_mode = mode;
-        if self.game.moves == 0 && self.game.draw_mode != mode {
-            // Nothing played yet: switch this deal over instead of waiting.
-            self.game = Game::new(self.game.seed, mode);
-            self.pending_deal_anim = true;
+        if self.game.moves == 0 && self.game.draw_mode != mode && self.rage.is_none() {
+            self.new_game();
+        }
+    }
+
+    fn set_difficulty(&mut self, level: Difficulty) {
+        self.difficulty = level;
+        if self.game.moves == 0 && self.game_difficulty != level && self.rage.is_none() {
+            self.new_game();
         }
     }
 
@@ -1298,6 +1342,11 @@ impl SolitaireApp {
             }
             MenuCommand::BiggerCards => self.card_w = (self.card_w + 10.0).min(MAX_CARD_W),
             MenuCommand::SmallerCards => self.card_w = (self.card_w - 10.0).max(MIN_CARD_W),
+            MenuCommand::LevelEasy | MenuCommand::LevelMedium | MenuCommand::LevelHard | MenuCommand::LevelClassic => {
+                if let Some(level) = cmd.level() {
+                    self.set_difficulty(level);
+                }
+            }
         }
     }
 
@@ -1547,8 +1596,9 @@ impl eframe::App for SolitaireApp {
                 self.run_menu_command(ctx, cmd);
             }
             let (can_undo, draw) = (self.game.can_undo() && self.rage.is_none(), self.draw_mode);
+            let level = self.difficulty;
             if let Some(menu) = &mut self.menu {
-                menu.sync(can_undo, draw);
+                menu.sync(can_undo, draw, level);
             }
         }
         if !self.root_made_opaque {
