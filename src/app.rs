@@ -19,8 +19,9 @@ use crate::game::{Board, DrawMode, Game, PileId};
 use crate::help::{self, MenuCommand};
 use crate::rage::Crack;
 use crate::render::Rasterizer;
+use crate::picture;
 use crate::scoring;
-use crate::settings::{self, Settings, Table};
+use crate::settings::{self, PictureMode, Settings, Table};
 use crate::solver::{self, Action, Line, Verdict};
 
 const FELT: Color32 = Color32::from_rgb(24, 92, 58);
@@ -377,6 +378,12 @@ pub struct SolitaireApp {
     show_appearance: bool,
     show_settings: bool,
     table: Table,
+    /// The player's own table picture (a copy in the settings folder).
+    picture: Option<std::path::PathBuf>,
+    picture_mode: PictureMode,
+    /// The loaded picture: its path, texture and size in pixels.
+    picture_tex: Option<(std::path::PathBuf, TextureHandle, Vec2)>,
+    picture_error: Option<String>,
     /// Where settings are kept; None for demo runs, which must never
     /// overwrite the player's settings.
     settings_dir: Option<std::path::PathBuf>,
@@ -453,6 +460,10 @@ impl SolitaireApp {
             show_appearance: demo == "appearance",
             show_settings: demo == "settings",
             table: saved.table,
+            picture: saved.picture.clone(),
+            picture_mode: saved.picture_mode,
+            picture_tex: None,
+            picture_error: None,
             bg_textures: HashMap::new(),
             deck: saved.deck,
             back: saved.back,
@@ -474,8 +485,8 @@ impl SolitaireApp {
             deck: self.deck,
             back: self.back,
             table: self.table,
-            picture: self.saved.picture.clone(),
-            picture_mode: self.saved.picture_mode,
+            picture: self.picture.clone(),
+            picture_mode: self.picture_mode,
         }
     }
 
@@ -1103,6 +1114,10 @@ impl SolitaireApp {
         let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
         self.paint(&painter, &ctx, px, pointer);
         self.paint_hint_note(&painter, area);
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            painter.rect_filled(area, 0.0, Color32::from_black_alpha(140));
+            painter.text(area.center(), Align2::CENTER_CENTER, "Drop a picture to use it as the table", FontId::proportional(24.0), Color32::WHITE);
+        }
     }
 
     /// Hint status, floating over the bottom of the board so it never
@@ -1303,10 +1318,72 @@ impl SolitaireApp {
     }
 
     /// Covers `area` with the table background, one texel per screen pixel.
+    /// Uses a picture as the table: copies it next to the settings (so the
+    /// original can move), checks it loads, and switches to it.
+    fn set_picture(&mut self, src: &std::path::Path) {
+        if let Err(e) = picture::load(src) {
+            self.picture_error = Some(e);
+            return;
+        }
+        let path = match &self.settings_dir {
+            Some(dir) => match picture::import(src, dir) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.picture_error = Some(format!("Couldn't copy the picture: {e}"));
+                    return;
+                }
+            },
+            None => src.to_path_buf(), // Demo runs leave the settings folder alone.
+        };
+        self.picture = Some(path);
+        self.picture_tex = None;
+        self.picture_error = None;
+        self.table = Table::Picture;
+    }
+
+    fn choose_picture(&mut self) {
+        let chosen = rfd::FileDialog::new().set_title("Choose a picture for the table").add_filter("Pictures", &picture::EXTENSIONS).pick_file();
+        if let Some(path) = chosen {
+            self.set_picture(&path);
+        }
+    }
+
+    /// The player's picture as a texture, loaded on first use.
+    fn picture_texture(&mut self, ctx: &egui::Context) -> Option<(egui::TextureId, Vec2)> {
+        let path = self.picture.clone()?;
+        if self.picture_tex.as_ref().is_none_or(|(p, _, _)| *p != path) {
+            match picture::load(&path) {
+                Ok(pic) => {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(pic.size, &pic.rgba);
+                    let options = TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
+                    let tex = ctx.load_texture("table-picture", image, options);
+                    self.picture_tex = Some((path, tex, vec2(pic.size[0] as f32, pic.size[1] as f32)));
+                }
+                Err(e) => {
+                    // Fall back to the default table rather than a blank one.
+                    self.picture_error = Some(e);
+                    self.picture = None;
+                    self.table = Settings::default().table;
+                    return None;
+                }
+            }
+        }
+        self.picture_tex.as_ref().map(|(_, t, size)| (t.id(), *size))
+    }
+
     fn paint_background(&mut self, painter: &egui::Painter, ctx: &egui::Context, area: Rect) {
+        if self.table == Table::Picture {
+            if let Some((tex, px_size)) = self.picture_texture(ctx) {
+                let uv = picture::uv_for(self.picture_mode, area.size(), px_size / ctx.pixels_per_point());
+                let mut mesh = egui::epaint::Mesh::with_texture(tex);
+                mesh.add_rect_with_uv(area, uv, Color32::WHITE);
+                painter.add(egui::Shape::mesh(mesh));
+                return;
+            }
+        }
         let bg = match self.table {
             Table::Builtin(bg) => bg,
-            Table::Picture => Background::GreenFelt, // Pictures arrive in the next step.
+            Table::Picture => Background::GreenFelt,
         };
         let tex = self.bg_texture(ctx, bg);
         let tile = backgrounds::TILE as f32 / ctx.pixels_per_point();
@@ -1371,7 +1448,45 @@ impl SolitaireApp {
                     self.table = Table::Builtin(bg);
                 }
             }
+            // The player's own picture, once there is one.
+            let own = if self.picture.is_some() { self.picture_texture(&ctx) } else { None };
+            if let Some((id, px_size)) = own {
+                let size = vec2(84.0, 56.0);
+                let swatch = egui::Image::new((id, size))
+                    .uv(picture::uv_for(PictureMode::Fill, size, px_size))
+                    .corner_radius(4.0)
+                    .sense(Sense::click());
+                let clicked = pick(ui, self.table == Table::Picture, &mut |ui| {
+                    let hit = ui.add(swatch.clone()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    ui.small("Your picture");
+                    hit
+                });
+                if clicked {
+                    self.table = Table::Picture;
+                }
+            }
         });
+        ui.horizontal(|ui| {
+            if ui.button("Choose a picture...").clicked() {
+                self.choose_picture();
+            }
+            ui.weak("or drop one on the window");
+        });
+        if self.table == Table::Picture {
+            ui.horizontal(|ui| {
+                for mode in PictureMode::ALL {
+                    ui.radio_value(&mut self.picture_mode, mode, mode.name());
+                }
+            });
+            ui.weak(match self.picture_mode {
+                PictureMode::Stretch => "Fills the table exactly; the picture may look squashed.",
+                PictureMode::Fill => "Fills the table keeping the picture's shape; the edges may be cropped.",
+                PictureMode::Tile => "Repeats the picture at its own size.",
+            });
+        }
+        if let Some(err) = &self.picture_error {
+            ui.colored_label(RAGE_RED, err);
+        }
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Card back").strong());
         ui.horizontal_wrapped(|ui| {
@@ -1451,6 +1566,14 @@ impl eframe::App for SolitaireApp {
             self.rage_quit();
         }
         self.rage_step(ctx);
+        let dropped: Vec<std::path::PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+        if let Some(path) = dropped.iter().find(|p| picture::is_supported(p)) {
+            self.set_picture(path);
+        } else if !dropped.is_empty() {
+            self.picture_error = Some("That isn't a picture this game can show.".into());
+            self.show_appearance = true;
+        }
         self.autosave(ctx);
         if self.demo_hint && self.board_area.is_positive() {
             self.demo_hint = false;

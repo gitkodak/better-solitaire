@@ -32,6 +32,9 @@
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
+- The player's own picture as the table: file picker or drag and drop;
+  Stretch, Fill (keeps shape, crops) or Tile; copied into the settings
+  folder so the original can move
 - `scripts/publish-local.sh` installs the current build to
   ~/Applications/Better Solitaire.app for playing
 
@@ -80,8 +83,8 @@
 
 ## Look and feel (still to do)
 
-- **Custom background**: the player's own picture, stretched, filled
-  (cropped to keep its shape) or tiled; chosen with a file picker or by
-  dropping the picture on the window
+- **High-contrast card face**: a third deck for maximum legibility, e.g.
+  pure black and a brighter red on white, heavier strokes and indexes, no
+  tinted court-card panels or gold detailing competing with the symbols
 - More decks (e.g. minimal) and support for replaceable card art
 - Never a four-colour deck: the user is colour-blind and finds it harder

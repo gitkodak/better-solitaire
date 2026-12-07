@@ -122,6 +122,16 @@ Choose the card faces, the card back, and the table:
   when cards are small or tightly stacked.
 - **Card backs**: six colors and patterns.
 - **Table**: green, blue or red felt, wood, slate, or a casino pattern.
+- **Your own picture**: click **Choose a picture...** in Appearance, or drop
+  a picture file onto the game window. Then pick how it covers the table:
+  - **Stretch** fills the table exactly; the picture may look squashed.
+  - **Fill** fills the table keeping the picture's shape; the edges may be
+    cropped.
+  - **Tile** repeats the picture at its own size.
+
+  The game keeps its own copy, so moving or deleting the original is fine.
+
+Your choices are remembered the next time you play.
 
 Red suits use a bright red so they stand out clearly from black ones.
 

@@ -5,7 +5,9 @@ edition = "2024"
 
 [dependencies]
 eframe = "0.38.0"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 resvg = "0.51.0"
+rfd = "0.18.0"
 
 # Native menu bar on macOS. Other platforms use an in-window Help menu, which
 # keeps GTK out of the Linux build.

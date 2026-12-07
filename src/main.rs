@@ -6,6 +6,7 @@ mod cards;
 mod celebrate;
 mod game;
 mod help;
+mod picture;
 mod rage;
 mod render;
 mod scoring;
