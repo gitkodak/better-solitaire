@@ -77,9 +77,16 @@ Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
 The score never goes below zero. Undo restores your score but still counts as a
 move.
 
+## Rage quit
+
+Had enough? **Rage quit** punches the table: it cracks, and every card goes
+flying off it. Then you find out whether you could still have won, or whether
+the game was already lost (or never winnable at all).
+
 ## Keyboard
 
 - **H**: hint
+- **F1**: this help
 - **Cmd+Z** (Ctrl+Z on Windows and Linux): undo
 - **Cmd+N** (Ctrl+N): new game
 
@@ -109,4 +116,5 @@ produces the same deal.
   your game can still be won.
 - **Personal records**: best time, fewest moves, and highest score, each with
   its own celebration.
-- **Rage quit**: for when you have had enough.
+- **More ways to rage quit**: an arm sweeping the table clear, a kick, and
+  more.

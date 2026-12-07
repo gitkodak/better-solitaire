@@ -4,6 +4,8 @@ mod art;
 mod cards;
 mod celebrate;
 mod game;
+mod help;
+mod rage;
 mod render;
 mod scoring;
 mod solver;

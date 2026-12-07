@@ -24,9 +24,12 @@ pub enum Style {
     Fireworks,
     /// Cards shoot straight up and rain back down.
     Fountain,
+    /// Rage quit: every card on the table blasts away from an impact point.
+    Blast,
 }
 
 impl Style {
+    /// The win celebrations (Blast is not one).
     pub const ALL: [Style; 3] = [Style::Cascade, Style::Fireworks, Style::Fountain];
 
     fn interval(self) -> f32 {
@@ -34,6 +37,7 @@ impl Style {
             Style::Cascade => 0.16,
             Style::Fireworks => 0.06,
             Style::Fountain => 0.05,
+            Style::Blast => 0.0,
         }
     }
 
@@ -42,6 +46,7 @@ impl Style {
             Style::Cascade => 1400.0,
             Style::Fireworks => 900.0,
             Style::Fountain => 1300.0,
+            Style::Blast => 1500.0,
         }
     }
 }
@@ -57,9 +62,21 @@ pub struct Setup {
     pub seed: u64,
 }
 
+/// Where the rage-quit blast comes from and what it throws.
+pub struct BlastSetup {
+    /// Every card to throw: identity, whether it shows its face, center.
+    pub cards: Vec<(CardKey, bool, Pos2)>,
+    pub impact: Pos2,
+    pub card_size: Vec2,
+    pub bounds: Rect,
+    pub seed: u64,
+}
+
 struct Flyer {
     card: CardKey,
-    foundation: usize,
+    face_up: bool,
+    /// The foundation it leaves from, for win celebrations.
+    foundation: Option<usize>,
     pos: Pos2,
     vel: Vec2,
     angle: f32,
@@ -80,6 +97,14 @@ struct Confetti {
     size: Vec2,
     life: f32,
 }
+
+/// Bits of felt and table knocked loose by the punch.
+const DEBRIS_COLORS: [Color32; 4] = [
+    Color32::from_rgb(20, 70, 44),
+    Color32::from_rgb(31, 104, 66),
+    Color32::from_rgb(92, 64, 40),
+    Color32::from_rgb(12, 40, 26),
+];
 
 const CONFETTI_COLORS: [Color32; 6] = [
     Color32::from_rgb(244, 67, 54),
@@ -104,6 +129,7 @@ pub struct Celebration {
     card: Vec2,
     rng: SplitMix64,
     launched_per_foundation: [usize; 4],
+    impact: Pos2,
 }
 
 impl Celebration {
@@ -115,7 +141,8 @@ impl Celebration {
                 if let Some(&card) = cards.len().checked_sub(depth + 1).and_then(|i| cards.get(i)) {
                     flyers.push(Flyer {
                         card,
-                        foundation: f,
+                        face_up: true,
+                        foundation: Some(f),
                         pos: *center,
                         vel: Vec2::ZERO,
                         angle: 0.0,
@@ -141,10 +168,48 @@ impl Celebration {
             card: setup.card_size,
             rng: SplitMix64::new(setup.seed),
             launched_per_foundation: [0; 4],
+            impact: Pos2::ZERO,
         };
         let centers: Vec<Pos2> = setup.foundations.iter().map(|(_, p)| *p).collect();
         let mid = centers.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / centers.len() as f32;
-        c.burst(mid.to_pos2(), 160, 900.0);
+        c.burst(mid.to_pos2(), 160, 900.0, &CONFETTI_COLORS);
+        c
+    }
+
+    /// Rage quit: cards nearest the impact go first and fastest.
+    pub fn blast(setup: BlastSetup) -> Self {
+        let mut c = Celebration {
+            style: Style::Blast,
+            last: Instant::now(),
+            elapsed: 0.0,
+            flyers: Vec::with_capacity(setup.cards.len()),
+            stamps: VecDeque::new(),
+            confetti: Vec::new(),
+            bounds: setup.bounds,
+            floor: setup.bounds.bottom(),
+            card: setup.card_size,
+            rng: SplitMix64::new(setup.seed),
+            launched_per_foundation: [0; 4],
+            impact: setup.impact,
+        };
+        for (card, face_up, pos) in setup.cards {
+            let delay = pos.distance(setup.impact) / 3000.0 + c.range(0.0, 0.04);
+            c.flyers.push(Flyer {
+                card,
+                face_up,
+                foundation: None,
+                pos,
+                vel: Vec2::ZERO,
+                angle: 0.0,
+                spin: 0.0,
+                launch_at: delay,
+                launched: false,
+                done: false,
+                age: 0.0,
+                last_stamp: pos,
+            });
+        }
+        c.burst(setup.impact, 90, 700.0, &DEBRIS_COLORS);
         c
     }
 
@@ -160,11 +225,11 @@ impl Celebration {
         if self.rand() < 0.5 { -1.0 } else { 1.0 }
     }
 
-    fn burst(&mut self, at: Pos2, n: usize, speed: f32) {
+    fn burst(&mut self, at: Pos2, n: usize, speed: f32, colors: &[Color32]) {
         for _ in 0..n {
             let a = self.range(-PI, 0.0);
             let s = self.range(0.25, 1.0) * speed;
-            let color = CONFETTI_COLORS[(self.rand() * CONFETTI_COLORS.len() as f32) as usize % CONFETTI_COLORS.len()];
+            let color = colors[(self.rand() * colors.len() as f32) as usize % colors.len()];
             let w = self.range(5.0, 10.0);
             let piece = Confetti {
                 pos: at,
@@ -194,15 +259,31 @@ impl Celebration {
                 let vx = self.range(-260.0, 260.0);
                 (vec2(vx, -self.range(1100.0, 1700.0)), self.sign() * self.range(1.0, 5.0))
             }
+            Style::Blast => {
+                let away = self.flyers[i].pos - self.impact;
+                let dir = if away.length() < 1.0 {
+                    let a = self.range(-PI, PI);
+                    vec2(a.cos(), a.sin())
+                } else {
+                    away.normalized()
+                };
+                // Closer cards take more of the punch.
+                let punch = (1.0 - away.length() / 1500.0).clamp(0.4, 1.0);
+                let speed = self.range(900.0, 1700.0) * punch;
+                let lift = self.range(250.0, 600.0);
+                (dir * speed - vec2(0.0, lift), self.sign() * self.range(3.0, 12.0))
+            }
         };
         let f = &mut self.flyers[i];
         f.launched = true;
         f.vel = vel;
         f.spin = spin;
-        self.launched_per_foundation[f.foundation] += 1;
+        if let Some(found) = f.foundation {
+            self.launched_per_foundation[found] += 1;
+        }
         let at = f.pos;
         if self.style == Style::Fireworks {
-            self.burst(at, 8, 500.0);
+            self.burst(at, 8, 500.0, &CONFETTI_COLORS);
         }
     }
 
@@ -269,10 +350,11 @@ impl Celebration {
     }
 
     /// `offset` converts global coordinates to the painter's.
-    pub fn paint(&self, painter: &egui::Painter, offset: Vec2, tex: &mut dyn FnMut(CardKey) -> TextureId) {
+    /// `tex` maps a card and whether it is face up to its image.
+    pub fn paint(&self, painter: &egui::Painter, offset: Vec2, tex: &mut dyn FnMut(CardKey, bool) -> TextureId) {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         for &(card, pos) in &self.stamps {
-            painter.image(tex(card), Rect::from_center_size(pos + offset, self.card), uv, Color32::WHITE);
+            painter.image(tex(card, true), Rect::from_center_size(pos + offset, self.card), uv, Color32::WHITE);
         }
         for c in &self.confetti {
             let rot = Rot2::from_angle(c.angle);
@@ -284,7 +366,7 @@ impl Celebration {
         }
         for f in self.flyers.iter().filter(|f| f.launched && !f.done) {
             let center = f.pos + offset;
-            let mut mesh = Mesh::with_texture(tex(f.card));
+            let mut mesh = Mesh::with_texture(tex(f.card, f.face_up));
             mesh.add_rect_with_uv(Rect::from_center_size(center, self.card), uv, Color32::WHITE);
             if f.angle != 0.0 {
                 mesh.rotate(Rot2::from_angle(f.angle), center);
@@ -348,6 +430,40 @@ mod tests {
                 "{style:?}: a card hit the age cap instead of leaving the screen"
             );
         }
+    }
+
+    #[test]
+    fn blast_throws_every_card_away_from_the_impact() {
+        let impact = pos2(600.0, 500.0);
+        let cards: Vec<(CardKey, bool, Pos2)> = (0..20)
+            .map(|i| ((1 + (i % 13) as u8, Suit::ALL[i % 4]), i % 2 == 0, pos2(300.0 + 30.0 * i as f32, 400.0)))
+            .collect();
+        let mut c = Celebration::blast(BlastSetup {
+            cards: cards.clone(),
+            impact,
+            card_size: vec2(100.0, 140.0),
+            bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
+            seed: 4,
+        });
+        for _ in 0..30 {
+            c.last -= std::time::Duration::from_millis(16);
+            c.step();
+        }
+        assert!(c.flyers.iter().all(|f| f.launched), "all cards go within half a second");
+        for (f, (_, _, start)) in c.flyers.iter().zip(&cards) {
+            let away = *start - impact;
+            assert!(f.vel.x * away.x >= 0.0, "card at {start:?} flew toward the impact");
+        }
+        for _ in 0..(60 * 20) {
+            c.last -= std::time::Duration::from_millis(16);
+            c.step();
+            if c.finished() {
+                break;
+            }
+        }
+        assert!(c.finished());
+        assert!(c.flyers.iter().all(|f| f.done && f.age < 14.0), "every card leaves the screen");
+        assert_eq!(c.launched_per_foundation, [0; 4]);
     }
 
     #[test]

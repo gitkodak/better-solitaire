@@ -13,8 +13,10 @@ use eframe::egui::{
 use crate::anim::{CardKey, Tweens, key};
 use crate::art;
 use crate::cards::{Card, SplitMix64, Suit};
-use crate::celebrate::{Celebration, Setup, Style};
+use crate::celebrate::{BlastSetup, Celebration, Setup, Style};
 use crate::game::{Board, DrawMode, Game, PileId};
+use crate::help::{self, MenuCommand};
+use crate::rage::Crack;
 use crate::render::Rasterizer;
 use crate::scoring;
 use crate::solver::{self, Action, Line, Verdict};
@@ -28,6 +30,11 @@ const MAX_ANIM_MS: f32 = 500.0;
 const HINT_BUDGET: u64 = 1_500_000;
 const HINT_SHOW: Duration = Duration::from_secs(4);
 const HINT_GOLD: Color32 = Color32::from_rgb(255, 205, 40);
+/// Rage quit timing: the cards leave a moment after the punch lands.
+const RAGE_LAUNCH: Duration = Duration::from_millis(120);
+const RAGE_SHAKE: Duration = Duration::from_millis(350);
+const RAGE_CRACK_GROW: Duration = Duration::from_millis(300);
+const RAGE_RED: Color32 = Color32::from_rgb(230, 80, 70);
 
 const ALL_PILES: [PileId; 13] = [
     PileId::Stock,
@@ -253,6 +260,18 @@ struct ShownHint {
     since: Instant,
 }
 
+struct Rage {
+    started: Instant,
+    /// Where the punch landed, in window coordinates.
+    impact: Pos2,
+    crack: Crack,
+    /// The cards have been thrown (they are no longer drawn on the table).
+    launched: bool,
+    /// Solver verdicts for (the deal as dealt, the position at the quit).
+    rx: Option<mpsc::Receiver<(Verdict, Verdict)>>,
+    verdicts: Option<(Verdict, Verdict)>,
+}
+
 struct ActiveCelebration {
     sim: Celebration,
     /// Drawn on a transparent full-screen window instead of inside ours.
@@ -289,6 +308,13 @@ pub struct SolitaireApp {
     line: Option<Line>,
     /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
     demo_hint: bool,
+    rage: Option<Rage>,
+    /// `BETTER_SOLITAIRE_DEMO=rage`: rage quit once the deal has landed.
+    demo_rage: bool,
+    show_help: bool,
+    show_about: bool,
+    #[cfg(target_os = "macos")]
+    menu: Option<help::NativeMenu>,
 }
 
 fn random_seed() -> u64 {
@@ -303,7 +329,7 @@ fn fmt_time(d: Duration) -> String {
 
 /// A finished-but-not-won board for checking the end-of-game animations:
 /// `BETTER_SOLITAIRE_DEMO=win`. (`BETTER_SOLITAIRE_DEMO=hint` opens a deal
-/// and asks for a hint, for checking hints without clicking.)
+/// and asks for a hint; `=rage` rage quits once the deal has landed.)
 fn demo_win_board() -> Board {
     let mut b = Board::default();
     for (i, s) in Suit::ALL.iter().enumerate() {
@@ -313,7 +339,7 @@ fn demo_win_board() -> Board {
 }
 
 impl SolitaireApp {
-    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let draw_mode = DrawMode::One;
         let mut game = Game::new(random_seed(), draw_mode);
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
@@ -345,6 +371,12 @@ impl SolitaireApp {
             hint_note: None,
             line: None,
             demo_hint: demo == "hint",
+            rage: None,
+            demo_rage: demo == "rage",
+            show_help: demo == "help",
+            show_about: demo == "about",
+            #[cfg(target_os = "macos")]
+            menu: help::NativeMenu::install(&cc.egui_ctx),
         }
     }
 
@@ -366,6 +398,7 @@ impl SolitaireApp {
         self.pending_deal_anim = true;
         self.clear_hint();
         self.line = None;
+        self.rage = None;
     }
 
     fn clear_hint(&mut self) {
@@ -377,7 +410,7 @@ impl SolitaireApp {
     }
 
     fn request_hint(&mut self) {
-        if self.game.board.is_won() || self.hint_job.is_some() {
+        if self.game.board.is_won() || self.hint_job.is_some() || self.rage.is_some() {
             return;
         }
         // Follow the remembered line, except where it says to draw: a fresh
@@ -532,17 +565,21 @@ impl SolitaireApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (undo, new, hint) = ctx.input_mut(|i| {
+        let (undo, new, hint, help_key) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::N),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::H),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::F1),
             )
         });
+        if help_key {
+            self.show_help = true;
+        }
         if hint {
             self.request_hint();
         }
-        if undo {
+        if undo && self.rage.is_none() {
             self.undo();
         }
         if new {
@@ -551,7 +588,7 @@ impl SolitaireApp {
     }
 
     fn auto_complete_step(&mut self, ctx: &egui::Context) {
-        if self.drag.is_some() || !self.game.board.can_auto_complete() {
+        if self.drag.is_some() || self.rage.is_some() || !self.game.board.can_auto_complete() {
             return;
         }
         let step = self.anim_duration().mul_f32(0.45).max(Duration::from_millis(16));
@@ -564,20 +601,139 @@ impl SolitaireApp {
         ctx.request_repaint_after(step);
     }
 
-    fn start_celebration(&mut self, ctx: &egui::Context, foundations: [Vec<CardKey>; 4]) {
+    /// Where flying cards may go (global coordinates), whether that needs
+    /// the overlay window, and the global position of our window's content.
+    fn fly_area(&self, ctx: &egui::Context) -> (Rect, bool, Pos2) {
         let info = ctx.input(|i| i.viewport().clone());
         let origin = info.inner_rect.map(|r| r.min).unwrap_or(Pos2::ZERO);
         let window = self.board_area.translate(origin.to_vec2());
-        let (bounds, overlay) = match (self.celebrate_outside, info.inner_rect, info.monitor_size) {
+        match (self.celebrate_outside, info.inner_rect, info.monitor_size) {
             (true, Some(inner), Some(monitor)) => {
                 // Assume the window's monitor starts at the origin when the
                 // window fits there; otherwise just give it plenty of room.
                 let screen = Rect::from_min_size(Pos2::ZERO, monitor);
                 let b = if screen.contains_rect(inner) { screen } else { inner.expand(300.0) };
-                (b, true)
+                (b, true, origin)
             }
-            _ => (window, false),
+            _ => (window, false, origin),
+        }
+    }
+
+    /// Punch the table: crack, shake, and (a moment later) every card flies
+    /// off. Meanwhile the solver works out whether the game could be won.
+    fn rage_quit(&mut self) {
+        if self.rage.is_some() || self.game.board.is_won() {
+            return;
+        }
+        self.clear_hint();
+        self.drag = None;
+        self.tweens.clear();
+        self.celebration = None;
+        self.timer.stop();
+        let a = self.board_area;
+        let (fx, fy) = (self.rng.below(1000) as f32 / 1000.0, self.rng.below(1000) as f32 / 1000.0);
+        let impact = pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.35 * fy));
+        let crack = Crack::new(self.rng.next_u64(), self.card_w);
+
+        let (tx, rx) = mpsc::channel();
+        let dealt = Board::deal(self.game.seed);
+        let now = self.game.board.clone();
+        let mode = self.game.draw_mode;
+        std::thread::spawn(move || {
+            let at_deal = solver::solve(&dealt, mode, 2_000_000, None).verdict;
+            let at_quit = if now == dealt { at_deal } else { solver::solve(&now, mode, 2_000_000, None).verdict };
+            let _ = tx.send((at_deal, at_quit));
+        });
+        self.rage = Some(Rage { started: Instant::now(), impact, crack, launched: false, rx: Some(rx), verdicts: None });
+    }
+
+    fn rage_step(&mut self, ctx: &egui::Context) {
+        let Some(rage) = &mut self.rage else { return };
+        if let Some(rx) = &rage.rx {
+            match rx.try_recv() {
+                Ok(v) => {
+                    rage.verdicts = Some(v);
+                    rage.rx = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    rage.verdicts = Some((Verdict::Unknown, Verdict::Unknown));
+                    rage.rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+        if rage.started.elapsed() < RAGE_SHAKE.max(RAGE_CRACK_GROW) {
+            ctx.request_repaint();
+        }
+        if rage.launched || rage.started.elapsed() < RAGE_LAUNCH {
+            return;
+        }
+        rage.launched = true;
+        let (bounds, overlay, origin) = self.fly_area(ctx);
+        let layout = self.layout();
+        let rects = self.card_rects(&layout);
+        let board = &self.game.board;
+        let cards = ALL_PILES
+            .iter()
+            .flat_map(|&p| board.pile(p).iter())
+            .map(|c| (key(*c), c.face_up, rects[&key(*c)].center() + origin.to_vec2()))
+            .collect();
+        let impact = self.rage.as_ref().expect("checked").impact + origin.to_vec2();
+        let sim = Celebration::blast(BlastSetup {
+            cards,
+            impact,
+            card_size: layout.size(),
+            bounds,
+            seed: self.rng.next_u64(),
+        });
+        self.celebration = Some(ActiveCelebration { sim, overlay, origin });
+    }
+
+    /// Board shake right after the punch.
+    fn shake(&self) -> Vec2 {
+        let Some(rage) = &self.rage else { return Vec2::ZERO };
+        let t = rage.started.elapsed();
+        if t >= RAGE_SHAKE {
+            return Vec2::ZERO;
+        }
+        let (t, k) = (t.as_secs_f32(), 1.0 - t.as_secs_f32() / RAGE_SHAKE.as_secs_f32());
+        vec2((t * 90.0).sin(), (t * 73.0).cos()) * 12.0 * k
+    }
+
+    fn rage_overlay(&mut self, ctx: &egui::Context) {
+        let Some(rage) = &self.rage else { return };
+        let message = match rage.verdicts {
+            None => "Checking whether this game could have been won...",
+            Some((_, Verdict::Winnable)) => "Ouch. You could still have won this one.",
+            Some((Verdict::Unwinnable, _)) => "Fair enough. This deal could never have been won.",
+            Some((Verdict::Winnable, Verdict::Unwinnable)) => {
+                "This deal was winnable, but not anymore. You were stuck."
+            }
+            Some((_, Verdict::Unwinnable)) => "You were stuck: no win was possible from where you quit.",
+            Some((Verdict::Winnable, Verdict::Unknown)) => {
+                "This deal was winnable. Whether you still could have won, the solver couldn't tell in time."
+            }
+            Some(_) => "The solver couldn't tell whether this game could have been won.",
         };
+        let stats = format!("Time {}   Moves {}", fmt_time(self.timer.elapsed()), self.game.moves);
+        egui::Area::new(egui::Id::unique("rage"))
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(20.0).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading(egui::RichText::new("Rage quit").color(RAGE_RED));
+                        ui.label(message);
+                        ui.weak(stats);
+                        if ui.button("New game").clicked() {
+                            self.new_game();
+                        }
+                    });
+                });
+            });
+    }
+
+    fn start_celebration(&mut self, ctx: &egui::Context, foundations: [Vec<CardKey>; 4]) {
+        let (bounds, overlay, origin) = self.fly_area(ctx);
         let layout = self.layout();
         let foundations = std::array::from_fn(|f| {
             let center = layout.slot(PileId::Foundation(f)).center() + origin.to_vec2();
@@ -635,8 +791,8 @@ impl SolitaireApp {
                     }
                     let origin = ui.ctx().input(|i| i.viewport().inner_rect.map(|r| r.min)).unwrap_or(bounds.min);
                     let ctx = ui.ctx().clone();
-                    sim.paint(ui.painter(), -origin.to_vec2(), &mut |k| {
-                        textures.get(&ctx, Face::Front(k.0, k.1), px)
+                    sim.paint(ui.painter(), -origin.to_vec2(), &mut |k, up| {
+                        textures.get(&ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
                     });
                     false
                 },
@@ -648,7 +804,9 @@ impl SolitaireApp {
         } else {
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("celebration")));
             let offset = -active.origin.to_vec2();
-            active.sim.paint(&painter, offset, &mut |k| textures.get(ctx, Face::Front(k.0, k.1), px));
+            active.sim.paint(&painter, offset, &mut |k, up| {
+                textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
+            });
         }
         ctx.request_repaint();
     }
@@ -658,16 +816,24 @@ impl SolitaireApp {
             if ui.button("New game").clicked() {
                 self.new_game();
             }
-            if ui.add_enabled(self.game.can_undo(), egui::Button::new("Undo")).clicked() {
+            if ui.add_enabled(self.game.can_undo() && self.rage.is_none(), egui::Button::new("Undo")).clicked() {
                 self.undo();
             }
-            let can_hint = !self.game.board.is_won() && self.hint_job.is_none();
+            let can_hint = !self.game.board.is_won() && self.hint_job.is_none() && self.rage.is_none();
             if ui
                 .add_enabled(can_hint, egui::Button::new("Hint"))
                 .on_hover_text("Suggest a move (H)")
                 .clicked()
             {
                 self.request_hint();
+            }
+            let can_rage = self.rage.is_none() && !self.game.board.is_won();
+            if ui
+                .add_enabled(can_rage, egui::Button::new(egui::RichText::new("Rage quit").color(RAGE_RED)))
+                .on_hover_text("Give up, loudly")
+                .clicked()
+            {
+                self.rage_quit();
             }
             ui.separator();
             ui.label("Draw");
@@ -701,6 +867,19 @@ impl SolitaireApp {
                     ui.close();
                 }
             });
+            // macOS gets these in the real menu bar instead.
+            if cfg!(not(target_os = "macos")) {
+                ui.menu_button("Help", |ui| {
+                    if ui.button("Better Solitaire Help  (F1)").clicked() {
+                        self.show_help = true;
+                        ui.close();
+                    }
+                    if ui.button("About Better Solitaire").clicked() {
+                        self.show_about = true;
+                        ui.close();
+                    }
+                });
+            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let secs = self.timer.elapsed().as_secs();
@@ -783,7 +962,7 @@ impl SolitaireApp {
             if response.clicked() || response.drag_started() {
                 self.celebration = None;
             }
-        } else {
+        } else if self.rage.is_none() {
             let layout = self.layout();
             if response.drag_started() {
                 if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
@@ -819,7 +998,8 @@ impl SolitaireApp {
     }
 
     fn paint(&mut self, painter: &egui::Painter, ctx: &egui::Context, px: u32, pointer: Option<Pos2>) {
-        let layout = self.layout();
+        let shake = self.shake();
+        let layout = Layout::new(self.board_area.translate(shake), self.card_w, &self.game.board, self.game.draw_mode);
         let radius = layout.w * 0.064;
         let outline = Stroke::new(1.5, Color32::from_white_alpha(70));
         let faint = Color32::from_white_alpha(70);
@@ -837,6 +1017,14 @@ impl SolitaireApp {
                     painter.circle_stroke(r.center(), layout.w * 0.22, Stroke::new(layout.w * 0.04, faint));
                 }
                 _ => {}
+            }
+        }
+
+        if let Some(rage) = &self.rage {
+            let grow = rage.started.elapsed().as_secs_f32() / RAGE_CRACK_GROW.as_secs_f32();
+            rage.crack.paint(painter, rage.impact + shake, grow);
+            if rage.launched {
+                return; // The cards are in the air (or gone).
             }
         }
 
@@ -961,6 +1149,13 @@ impl eframe::App for SolitaireApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        while let Some(cmd) = self.menu.as_ref().and_then(|m| m.poll()) {
+            match cmd {
+                MenuCommand::Help => self.show_help = true,
+                MenuCommand::About => self.show_about = true,
+            }
+        }
         if !self.root_made_opaque {
             // The main window is created transparent only because the
             // renderer decides once, from the main window, whether any
@@ -971,6 +1166,11 @@ impl eframe::App for SolitaireApp {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Transparent(false));
         }
         self.handle_shortcuts(ctx);
+        if self.demo_rage && self.board_area.is_positive() && !self.tweens.active() {
+            self.demo_rage = false;
+            self.rage_quit();
+        }
+        self.rage_step(ctx);
         if self.demo_hint && self.board_area.is_positive() {
             self.demo_hint = false;
             self.request_hint();
@@ -1007,5 +1207,20 @@ impl eframe::App for SolitaireApp {
         if self.game.board.is_won() && self.celebration.is_none() && self.celebrated {
             self.win_overlay(&ctx);
         }
+        if self.rage.as_ref().is_some_and(|r| r.launched) && self.celebration.is_none() {
+            self.rage_overlay(&ctx);
+        }
+        egui::Window::new("Better Solitaire Help")
+            .open(&mut self.show_help)
+            .default_size([600.0, 640.0])
+            .max_width(900.0)
+            .vscroll(true)
+            .show(&ctx, help::help_ui);
+        egui::Window::new("About Better Solitaire")
+            .open(&mut self.show_about)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(&ctx, help::about_ui);
     }
 }
