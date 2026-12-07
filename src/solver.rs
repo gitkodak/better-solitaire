@@ -249,36 +249,38 @@ impl State {
         }
     }
 
-    /// Plays every safe foundation move, recording them.
+    /// Plays every safe foundation move, recording them. Board cards always
+    /// go before stock cards: the order is replayed as hints, and digging in
+    /// the stock while a card on the board could go up reads as a bad hint.
     fn auto_moves(&mut self, three: bool, path: &mut Vec<SMove>) {
         loop {
-            let mut moved = false;
-            for col in 0..7 {
-                if let Some(c) = self.top(col) {
-                    if self.can_found(c) && self.safe_to_found(c) {
-                        self.apply(SMove::TabToFound { col: col as u8 });
-                        path.push(SMove::TabToFound { col: col as u8 });
-                        moved = true;
+            let mut moved = true;
+            while moved {
+                moved = false;
+                for col in 0..7 {
+                    if let Some(c) = self.top(col) {
+                        if self.can_found(c) && self.safe_to_found(c) {
+                            self.apply(SMove::TabToFound { col: col as u8 });
+                            path.push(SMove::TabToFound { col: col as u8 });
+                            moved = true;
+                        }
                     }
                 }
             }
             // In draw-one every talon card stays reachable, so removing one
             // never costs anything. In draw-three it shifts the groupings.
-            if !three {
-                for at in 0..self.tlen as usize {
-                    let c = self.talon[at];
-                    if self.can_found(c) && self.safe_to_found(c) {
-                        let m = SMove::TalonToFound { at: at as u8, card: c };
-                        self.apply(m);
-                        path.push(m);
-                        moved = true;
-                        break;
-                    }
-                }
-            }
-            if !moved {
+            if three {
                 return;
             }
+            let Some(at) = (0..self.tlen as usize).find(|&at| {
+                let c = self.talon[at];
+                self.can_found(c) && self.safe_to_found(c)
+            }) else {
+                return;
+            };
+            let m = SMove::TalonToFound { at: at as u8, card: self.talon[at] };
+            self.apply(m);
+            path.push(m);
         }
     }
 
@@ -558,6 +560,43 @@ pub fn solve(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Option<&Atom
     })
 }
 
+/// Solves for a hint. A winning line found by plain search may open with a
+/// card dug out of the stock even when a move is sitting on the board; as a
+/// hint that reads as "draw" and feels wrong. So if the best line starts
+/// with a stock click, try the moves the player can see (in the solver's
+/// own priority order) and prefer one that still wins.
+pub fn solve_for_hint(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Option<&AtomicBool>) -> Report {
+    let full = solve(board, mode, max_nodes, cancel);
+    let starts_on_board = full
+        .solution
+        .first()
+        .and_then(|&m| next_action(board, m))
+        .is_some_and(|a| a != Action::Draw);
+    if full.verdict == Verdict::Unwinnable || starts_on_board {
+        return full;
+    }
+    let start = State::from_board(board);
+    let visible = start.moves(mode == DrawMode::Three).into_iter().filter(|m| match *m {
+        SMove::TalonToFound { at, .. } | SMove::TalonToTab { at, .. } => at as usize + 1 == start.pos as usize,
+        _ => true,
+    });
+    let mut nodes = full.nodes;
+    for m in visible.take(8) {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            break;
+        }
+        let Ok(after) = replay(board, mode, &[m]) else { continue };
+        let r = solve(&after, mode, max_nodes / 4, cancel);
+        nodes += r.nodes;
+        if r.verdict == Verdict::Winnable {
+            let mut solution = vec![m];
+            solution.extend(r.solution);
+            return Report { verdict: Verdict::Winnable, nodes, solution };
+        }
+    }
+    Report { nodes, ..full }
+}
+
 /// One real game action: a click on the stock, or a card move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -627,6 +666,90 @@ pub fn replay(board: &Board, mode: DrawMode, moves: &[SMove]) -> Result<Board, S
         }
     }
     Ok(b)
+}
+
+/// A winning line being followed from some position. Lets hints continue
+/// along a known solution without searching again, as long as the player
+/// keeps playing its moves.
+pub struct Line {
+    board: Board,
+    mode: DrawMode,
+    moves: Vec<SMove>,
+    idx: usize,
+}
+
+impl Line {
+    pub fn new(board: Board, mode: DrawMode, moves: Vec<SMove>) -> Self {
+        Line { board, mode, moves, idx: 0 }
+    }
+
+    /// Plays the line's next real action on its own board.
+    fn advance(&mut self) -> bool {
+        let Some(&m) = self.moves.get(self.idx) else { return false };
+        match next_action(&self.board, m) {
+            Some(Action::Draw) => {
+                self.board.draw(self.mode);
+                true
+            }
+            Some(Action::Move { from, count, to }) => {
+                if self.board.apply_move(from, count, to).is_none() {
+                    return false;
+                }
+                self.idx += 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Catches up to `current` if the player has been playing this line's
+    /// moves. Returns false if they went their own way.
+    pub fn sync(&mut self, current: &Board) -> bool {
+        for _ in 0..4096 {
+            if self.board == *current {
+                return true;
+            }
+            if !self.advance() {
+                return false;
+            }
+        }
+        false
+    }
+
+    pub fn next(&self) -> Option<Action> {
+        next_action(&self.board, *self.moves.get(self.idx)?)
+    }
+}
+
+/// A sensible move without any search, for when the solver has no winning
+/// line: send a card up, uncover a face-down card, play the waste, or draw.
+pub fn heuristic_action(board: &Board) -> Option<Action> {
+    if let Some((from, to)) = board.next_foundation_move() {
+        return Some(Action::Move { from, count: 1, to });
+    }
+    let reveal = PileId::TABLEAU.into_iter().filter_map(|from| {
+        let pile = board.pile(from);
+        let first_up = pile.iter().position(|c| c.face_up)?;
+        if first_up == 0 {
+            return None;
+        }
+        let count = pile.len() - first_up;
+        let to = board.best_target(from, count)?;
+        Some(Action::Move { from, count, to })
+    });
+    if let Some(a) = reveal.max_by_key(|a| match a {
+        Action::Move { from, count, .. } => board.pile(*from).len() - count,
+        Action::Draw => 0,
+    }) {
+        return Some(a);
+    }
+    if let Some(to) = board.best_target(PileId::Waste, 1) {
+        return Some(Action::Move { from: PileId::Waste, count: 1, to });
+    }
+    if !board.stock.is_empty() || board.waste.len() > 1 {
+        return Some(Action::Draw);
+    }
+    None
 }
 
 #[cfg(test)]
@@ -742,6 +865,94 @@ mod tests {
         assert!(won >= 12, "only {won}/24 deals solved");
     }
 
+    #[test]
+    fn line_follows_the_player_and_notices_divergence() {
+        let start = Board::deal(3);
+        let r = solve(&start, DrawMode::One, 500_000, None);
+        assert_eq!(r.verdict, Verdict::Winnable);
+        let mut line = Line::new(start.clone(), DrawMode::One, r.solution);
+
+        // Play ten hinted actions on a separate board, as a player would.
+        let mut played = start.clone();
+        for _ in 0..10 {
+            match line_next_on(&mut line, &played) {
+                Action::Draw => {
+                    played.draw(DrawMode::One);
+                }
+                Action::Move { from, count, to } => {
+                    played.apply_move(from, count, to).unwrap();
+                }
+            }
+        }
+        assert!(line.sync(&played), "line should catch up to a player who followed it");
+        assert!(line.next().is_some());
+
+        // A position the line never passes through: it must say so.
+        let mut fresh = Line::new(start, DrawMode::One, line.moves.clone());
+        assert!(!fresh.sync(&Board::deal(4)));
+    }
+
+    fn line_next_on(line: &mut Line, played: &Board) -> Action {
+        assert!(line.sync(played));
+        line.next().expect("line not finished")
+    }
+
+    #[test]
+    fn heuristic_prefers_foundation_then_reveal_then_draw() {
+        let mut b = Board::default();
+        b.waste = vec![up(1, Hearts)];
+        assert!(matches!(heuristic_action(&b), Some(Action::Move { to: PileId::Foundation(_), .. })));
+
+        let mut b = Board::default();
+        b.tableau[0] = vec![Card::new(4, Clubs), up(9, Hearts)];
+        b.tableau[1] = vec![up(10, Spades)];
+        assert_eq!(
+            heuristic_action(&b),
+            Some(Action::Move { from: PileId::Tableau(0), count: 1, to: PileId::Tableau(1) })
+        );
+
+        let mut b = Board::default();
+        b.stock = vec![Card::new(5, Clubs)];
+        assert_eq!(heuristic_action(&b), Some(Action::Draw));
+        assert_eq!(heuristic_action(&Board::default()), None);
+    }
+
+
+    /// Deal #523323127 (draw one): plain search opens by digging the ace of
+    /// clubs out of the stock, so the hint said "draw" with good moves on
+    /// the board. The hint search must offer a board move that still wins.
+    #[test]
+    fn hint_prefers_a_winning_move_on_the_board() {
+        let b = Board::deal(523_323_127);
+        let plain = solve(&b, DrawMode::One, 1_500_000, None);
+        assert_eq!(next_action(&b, plain.solution[0]), Some(Action::Draw), "precondition changed");
+
+        let hint = solve_for_hint(&b, DrawMode::One, 1_500_000, None);
+        assert_eq!(hint.verdict, Verdict::Winnable);
+        assert!(matches!(next_action(&b, hint.solution[0]), Some(Action::Move { .. })));
+        assert!(replay(&b, DrawMode::One, &hint.solution).unwrap().is_won());
+    }
+
+
+    /// Deal #471872169 (draw one), after the player sends both black aces
+    /// up: the 2 of spades can go up too, but the remembered line used to
+    /// dig the ace of hearts out of the stock first, so the hint said draw.
+    #[test]
+    fn followed_line_plays_board_cards_before_digging_in_the_stock() {
+        let start = Board::deal(471_872_169);
+        let h = solve_for_hint(&start, DrawMode::One, 1_500_000, None);
+        assert_eq!(h.verdict, Verdict::Winnable);
+        let mut line = Line::new(start.clone(), DrawMode::One, h.solution);
+        let mut b = start;
+        b.apply_move(PileId::Tableau(4), 1, PileId::Foundation(0)).unwrap();
+        b.apply_move(PileId::Tableau(6), 1, PileId::Foundation(1)).unwrap();
+        assert!(line.sync(&b));
+        assert_eq!(
+            line.next(),
+            Some(Action::Move { from: PileId::Tableau(2), count: 1, to: PileId::Foundation(1) })
+        );
+    }
+
     /// Stats over many deals: `cargo test --release solver_stats -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -766,3 +977,5 @@ mod tests {
         }
     }
 }
+
+

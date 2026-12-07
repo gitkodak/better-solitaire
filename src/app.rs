@@ -1,6 +1,8 @@
 //! The window: toolbar, board painting, pointer handling, animation hookup.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
@@ -15,12 +17,17 @@ use crate::celebrate::{Celebration, Setup, Style};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::render::Rasterizer;
 use crate::scoring;
+use crate::solver::{self, Action, Line, Verdict};
 
 const FELT: Color32 = Color32::from_rgb(24, 92, 58);
 const MIN_CARD_W: f32 = 50.0;
 const MAX_CARD_W: f32 = 240.0;
 const ASPECT: f32 = art::CARD_H / art::CARD_W;
 const MAX_ANIM_MS: f32 = 500.0;
+/// Solver positions per hint request; about a second at worst.
+const HINT_BUDGET: u64 = 1_500_000;
+const HINT_SHOW: Duration = Duration::from_secs(4);
+const HINT_GOLD: Color32 = Color32::from_rgb(255, 205, 40);
 
 const ALL_PILES: [PileId; 13] = [
     PileId::Stock,
@@ -234,6 +241,18 @@ impl Layout {
     }
 }
 
+/// A solver search running in the background for a hint.
+struct HintJob {
+    board: Board,
+    rx: mpsc::Receiver<solver::Report>,
+    cancel: Arc<AtomicBool>,
+}
+
+struct ShownHint {
+    action: Action,
+    since: Instant,
+}
+
 struct ActiveCelebration {
     sim: Celebration,
     /// Drawn on a transparent full-screen window instead of inside ours.
@@ -263,6 +282,13 @@ pub struct SolitaireApp {
     rng: SplitMix64,
     /// Whether the main window has been switched back to opaque (see logic()).
     root_made_opaque: bool,
+    hint_job: Option<HintJob>,
+    hint: Option<ShownHint>,
+    hint_note: Option<String>,
+    /// The last winning line found; reused while the player follows it.
+    line: Option<Line>,
+    /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
+    demo_hint: bool,
 }
 
 fn random_seed() -> u64 {
@@ -276,7 +302,8 @@ fn fmt_time(d: Duration) -> String {
 }
 
 /// A finished-but-not-won board for checking the end-of-game animations:
-/// `BETTER_SOLITAIRE_DEMO=win`.
+/// `BETTER_SOLITAIRE_DEMO=win`. (`BETTER_SOLITAIRE_DEMO=hint` opens a deal
+/// and asks for a hint, for checking hints without clicking.)
 fn demo_win_board() -> Board {
     let mut b = Board::default();
     for (i, s) in Suit::ALL.iter().enumerate() {
@@ -289,8 +316,12 @@ impl SolitaireApp {
     pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
         let draw_mode = DrawMode::One;
         let mut game = Game::new(random_seed(), draw_mode);
-        if std::env::var("BETTER_SOLITAIRE_DEMO").as_deref() == Ok("win") {
-            game.board = demo_win_board();
+        let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
+        match demo.as_str() {
+            "win" => game.board = demo_win_board(),
+            // A deal where the first winning line starts in the stock.
+            "hint" => game = Game::new(523_323_127, draw_mode),
+            _ => {}
         }
         SolitaireApp {
             game,
@@ -309,6 +340,11 @@ impl SolitaireApp {
             celebrated: false,
             rng: SplitMix64::new(random_seed()),
             root_made_opaque: false,
+            hint_job: None,
+            hint: None,
+            hint_note: None,
+            line: None,
+            demo_hint: demo == "hint",
         }
     }
 
@@ -328,6 +364,101 @@ impl SolitaireApp {
         self.celebration = None;
         self.celebrated = false;
         self.pending_deal_anim = true;
+        self.clear_hint();
+        self.line = None;
+    }
+
+    fn clear_hint(&mut self) {
+        if let Some(job) = self.hint_job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        self.hint = None;
+        self.hint_note = None;
+    }
+
+    fn request_hint(&mut self) {
+        if self.game.board.is_won() || self.hint_job.is_some() {
+            return;
+        }
+        // Follow the remembered line, except where it says to draw: a fresh
+        // search may find a winning move on the board, and players expect
+        // "draw" only when the board has nothing.
+        match self.action_from_line() {
+            Some(Action::Draw) | None => {}
+            Some(action) => {
+                self.show_hint(action, None);
+                return;
+            }
+        }
+        let board = self.game.board.clone();
+        let mode = self.game.draw_mode;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
+        let (b, c) = (board.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(solver::solve_for_hint(&b, mode, HINT_BUDGET, Some(&c)));
+        });
+        self.hint_job = Some(HintJob { board, rx, cancel });
+        self.hint = None;
+        self.hint_note = Some("Thinking...".into());
+    }
+
+    fn action_from_line(&mut self) -> Option<Action> {
+        let line = self.line.as_mut()?;
+        if !line.sync(&self.game.board) {
+            self.line = None;
+            return None;
+        }
+        line.next()
+    }
+
+    fn show_hint(&mut self, action: Action, note: Option<&str>) {
+        self.hint = Some(ShownHint { action, since: Instant::now() });
+        self.hint_note = note.map(str::to_owned);
+    }
+
+    fn show_fallback_hint(&mut self, why: &str) {
+        match solver::heuristic_action(&self.game.board) {
+            Some(action) => self.show_hint(action, Some(&format!("{why} Best guess:"))),
+            None => {
+                self.hint = None;
+                self.hint_note = Some(format!("{why} No moves left."));
+            }
+        }
+    }
+
+    fn poll_hint(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.hint_job else { return };
+        let report = match job.rx.try_recv() {
+            Ok(report) => report,
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.hint_job = None;
+                self.hint_note = Some("Hint failed.".into());
+                return;
+            }
+        };
+        let job = self.hint_job.take().expect("checked above");
+        if job.board != self.game.board {
+            return; // The player moved on while we were thinking.
+        }
+        match report.verdict {
+            Verdict::Winnable => {
+                self.line = Some(Line::new(job.board, self.game.draw_mode, report.solution));
+                match self.action_from_line() {
+                    Some(action) => self.show_hint(action, None),
+                    None => self.show_fallback_hint("Hint failed."),
+                }
+            }
+            Verdict::Unwinnable => {
+                self.line = None;
+                self.show_fallback_hint("This game can't be won from here.");
+            }
+            Verdict::Unknown => self.show_fallback_hint("No sure win found in time."),
+        }
     }
 
     /// Where every card is drawn right now, including mid-flight cards.
@@ -357,6 +488,7 @@ impl SolitaireApp {
         let changed = action(&mut self.game);
         self.animate_from(&before);
         if changed {
+            self.clear_hint();
             self.timer.start_if_needed();
             if self.game.board.is_won() {
                 self.timer.stop();
@@ -400,12 +532,16 @@ impl SolitaireApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (undo, new) = ctx.input_mut(|i| {
+        let (undo, new, hint) = ctx.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::N),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::H),
             )
         });
+        if hint {
+            self.request_hint();
+        }
         if undo {
             self.undo();
         }
@@ -524,6 +660,14 @@ impl SolitaireApp {
             }
             if ui.add_enabled(self.game.can_undo(), egui::Button::new("Undo")).clicked() {
                 self.undo();
+            }
+            let can_hint = !self.game.board.is_won() && self.hint_job.is_none();
+            if ui
+                .add_enabled(can_hint, egui::Button::new("Hint"))
+                .on_hover_text("Suggest a move (H)")
+                .clicked()
+            {
+                self.request_hint();
             }
             ui.separator();
             ui.label("Draw");
@@ -660,6 +804,18 @@ impl SolitaireApp {
         let painter = ui.painter_at(area);
         let px = (self.card_w * ctx.pixels_per_point()).round() as u32;
         self.paint(&painter, &ctx, px, pointer);
+        self.paint_hint_note(&painter, area);
+    }
+
+    /// Hint status, floating over the bottom of the board so it never
+    /// pushes the toolbar around.
+    fn paint_hint_note(&self, painter: &egui::Painter, area: Rect) {
+        let Some(note) = &self.hint_note else { return };
+        let galley = painter.layout_no_wrap(note.clone(), FontId::proportional(15.0), HINT_GOLD);
+        let pos = pos2(area.center().x - galley.size().x / 2.0, area.bottom() - 40.0);
+        let bg = Rect::from_min_size(pos, galley.size()).expand2(vec2(12.0, 7.0));
+        painter.rect_filled(bg, 8.0, Color32::from_black_alpha(180));
+        painter.galley(pos, galley, HINT_GOLD);
     }
 
     fn paint(&mut self, painter: &egui::Painter, ctx: &egui::Context, px: u32, pointer: Option<Pos2>) {
@@ -711,6 +867,8 @@ impl SolitaireApp {
             painter.image(tex, rect, uv, Color32::WHITE);
         }
 
+        self.paint_hint(painter, &layout, ctx);
+
         if let (Some(drag), Some(p)) = (&self.drag, pointer) {
             let pile = board.pile(drag.from);
             let base = p - drag.grab;
@@ -722,6 +880,46 @@ impl SolitaireApp {
                 let rect = Rect::from_min_size(base + vec2(0.0, k as f32 * layout.fan_up), layout.size());
                 let tex = self.textures.get(ctx, Face::of(*card), px);
                 painter.image(tex, rect, uv, Color32::WHITE);
+            }
+        }
+    }
+
+    /// A pulsing outline on what to move and where, joined by an arrow.
+    fn paint_hint(&self, painter: &egui::Painter, layout: &Layout, ctx: &egui::Context) {
+        let Some(hint) = &self.hint else { return };
+        // Outlines are drawn at resting positions; wait for cards to land.
+        if self.tweens.active() {
+            return;
+        }
+        let age = hint.since.elapsed();
+        if age > HINT_SHOW {
+            return;
+        }
+        ctx.request_repaint();
+        let board = &self.game.board;
+        let pulse = 0.5 + 0.5 * (age.as_secs_f32() * 6.0).sin();
+        let color = HINT_GOLD.gamma_multiply(0.55 + 0.45 * pulse);
+        let stroke = Stroke::new((layout.w * 0.045).max(2.5), color);
+        let radius = layout.w * 0.064;
+        let placed = layout.placed(board);
+        let top_rect = |pile: PileId| {
+            placed.iter().rev().find(|pl| pl.pile == pile).map(|pl| pl.rect).unwrap_or(layout.slot(pile))
+        };
+        match hint.action {
+            Action::Draw => {
+                painter.rect_stroke(layout.slot(PileId::Stock), radius, stroke, StrokeKind::Outside);
+            }
+            Action::Move { from, count, to } => {
+                let first = board.pile(from).len().saturating_sub(count);
+                let src = placed
+                    .iter()
+                    .filter(|pl| pl.pile == from && pl.idx >= first)
+                    .fold(Rect::NOTHING, |acc, pl| acc.union(pl.rect));
+                let dst = top_rect(to);
+                painter.rect_stroke(src, radius, stroke, StrokeKind::Outside);
+                painter.rect_stroke(dst, radius, stroke, StrokeKind::Outside);
+                let (a, b) = (src.center(), dst.center());
+                painter.arrow(a, (b - a) * 0.85, Stroke::new(stroke.width * 0.8, color));
             }
         }
     }
@@ -773,6 +971,15 @@ impl eframe::App for SolitaireApp {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Transparent(false));
         }
         self.handle_shortcuts(ctx);
+        if self.demo_hint && self.board_area.is_positive() {
+            self.demo_hint = false;
+            self.request_hint();
+        }
+        self.poll_hint(ctx);
+        if self.hint.as_ref().is_some_and(|h| h.since.elapsed() > HINT_SHOW) {
+            self.hint = None;
+            self.hint_note = None;
+        }
         self.auto_complete_step(ctx);
         self.tweens.prune(Instant::now());
         if self.tweens.active() {
