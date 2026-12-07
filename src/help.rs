@@ -9,10 +9,64 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const BUILD: &str = env!("BUILD_GIT_HASH");
 pub const BUILD_DATE: &str = env!("BUILD_DATE");
 
+/// Things the menu bar can ask the app to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
     Help,
     About,
+    Settings,
+    Appearance,
+    NewGame,
+    Undo,
+    Hint,
+    RageQuit,
+    DrawOne,
+    DrawThree,
+    PreviewCelebration,
+    BiggerCards,
+    SmallerCards,
+}
+
+impl MenuCommand {
+    const ALL: [MenuCommand; 13] = [
+        MenuCommand::Help,
+        MenuCommand::About,
+        MenuCommand::Settings,
+        MenuCommand::Appearance,
+        MenuCommand::NewGame,
+        MenuCommand::Undo,
+        MenuCommand::Hint,
+        MenuCommand::RageQuit,
+        MenuCommand::DrawOne,
+        MenuCommand::DrawThree,
+        MenuCommand::PreviewCelebration,
+        MenuCommand::BiggerCards,
+        MenuCommand::SmallerCards,
+    ];
+
+    /// Stable menu item id.
+    fn id(self) -> &'static str {
+        match self {
+            MenuCommand::Help => "help",
+            MenuCommand::About => "about",
+            MenuCommand::Settings => "settings",
+            MenuCommand::Appearance => "appearance",
+            MenuCommand::NewGame => "new_game",
+            MenuCommand::Undo => "undo",
+            MenuCommand::Hint => "hint",
+            MenuCommand::RageQuit => "rage_quit",
+            MenuCommand::DrawOne => "draw_one",
+            MenuCommand::DrawThree => "draw_three",
+            MenuCommand::PreviewCelebration => "preview_celebration",
+            MenuCommand::BiggerCards => "bigger_cards",
+            MenuCommand::SmallerCards => "smaller_cards",
+        }
+    }
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn from_id(id: &str) -> Option<MenuCommand> {
+        MenuCommand::ALL.into_iter().find(|c| c.id() == id)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -21,26 +75,41 @@ pub use native::NativeMenu;
 #[cfg(target_os = "macos")]
 mod native {
     use super::MenuCommand;
+    use crate::game::DrawMode;
     use eframe::egui;
-    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use std::sync::mpsc;
+
+    fn item(cmd: MenuCommand, text: &str, accel: Option<&str>) -> MenuItem {
+        MenuItem::with_id(cmd.id(), text, true, accel.and_then(|a| a.parse().ok()))
+    }
+
+    fn check(cmd: MenuCommand, text: &str, checked: bool) -> CheckMenuItem {
+        CheckMenuItem::with_id(cmd.id(), text, true, checked, None)
+    }
 
     /// The macOS menu bar. Keep it alive for as long as the app runs.
     pub struct NativeMenu {
         _menu: Menu,
         rx: mpsc::Receiver<MenuCommand>,
+        undo: MenuItem,
+        draw_one: CheckMenuItem,
+        draw_three: CheckMenuItem,
+        /// Last state pushed to AppKit, so it is only touched on change.
+        shown: Option<(bool, DrawMode)>,
     }
 
     impl NativeMenu {
         pub fn install(ctx: &egui::Context) -> Option<NativeMenu> {
-            let about = MenuItem::new("About Better Solitaire", true, None);
-            let help = MenuItem::new("Better Solitaire Help", true, None);
+            use MenuCommand as C;
             let sep = PredefinedMenuItem::separator;
             let app = Submenu::with_items(
                 "Better Solitaire",
                 true,
                 &[
-                    &about,
+                    &item(C::About, "About Better Solitaire", None),
+                    &sep(),
+                    &item(C::Settings, "Settings...", Some("CmdOrCtrl+Comma")),
                     &sep(),
                     &PredefinedMenuItem::services(None),
                     &sep(),
@@ -52,38 +121,74 @@ mod native {
                 ],
             )
             .ok()?;
+            let undo = item(C::Undo, "Undo", Some("CmdOrCtrl+Z"));
+            let draw_one = check(C::DrawOne, "Draw 1", true);
+            let draw_three = check(C::DrawThree, "Draw 3", false);
+            let game = Submenu::with_items(
+                "Game",
+                true,
+                &[
+                    &item(C::NewGame, "New Game", Some("CmdOrCtrl+N")),
+                    &undo,
+                    &sep(),
+                    &item(C::Hint, "Hint  (H)", None),
+                    &item(C::RageQuit, "Rage Quit", None),
+                    &sep(),
+                    &draw_one,
+                    &draw_three,
+                    &sep(),
+                    &item(C::PreviewCelebration, "Preview Win Celebration", None),
+                ],
+            )
+            .ok()?;
+            let view = Submenu::with_items(
+                "View",
+                true,
+                &[
+                    &item(C::Appearance, "Appearance...", None),
+                    &sep(),
+                    &item(C::BiggerCards, "Larger Cards", Some("CmdOrCtrl+Equal")),
+                    &item(C::SmallerCards, "Smaller Cards", Some("CmdOrCtrl+Minus")),
+                ],
+            )
+            .ok()?;
             let window = Submenu::with_items(
                 "Window",
                 true,
                 &[&PredefinedMenuItem::minimize(None), &PredefinedMenuItem::fullscreen(None)],
             )
             .ok()?;
-            let help_menu = Submenu::with_items("Help", true, &[&help]).ok()?;
-            let menu = Menu::with_items(&[&app, &window, &help_menu]).ok()?;
+            let help_menu = Submenu::with_items("Help", true, &[&item(C::Help, "Better Solitaire Help", None)]).ok()?;
+            let menu = Menu::with_items(&[&app, &game, &view, &window, &help_menu]).ok()?;
             menu.init_for_nsapp();
             window.set_as_windows_menu_for_nsapp();
             help_menu.set_as_help_menu_for_nsapp();
 
             // Menu clicks arrive outside egui's event loop, so wake it up.
             let (tx, rx) = mpsc::channel();
-            let (about_id, help_id) = (about.id().clone(), help.id().clone());
             let ctx = ctx.clone();
             MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| {
-                let cmd = if e.id == about_id {
-                    MenuCommand::About
-                } else if e.id == help_id {
-                    MenuCommand::Help
-                } else {
-                    return;
-                };
-                let _ = tx.send(cmd);
-                ctx.request_repaint();
+                if let Some(cmd) = MenuCommand::from_id(e.id.as_ref()) {
+                    let _ = tx.send(cmd);
+                    ctx.request_repaint();
+                }
             })));
-            Some(NativeMenu { _menu: menu, rx })
+            Some(NativeMenu { _menu: menu, rx, undo, draw_one, draw_three, shown: None })
         }
 
         pub fn poll(&self) -> Option<MenuCommand> {
             self.rx.try_recv().ok()
+        }
+
+        /// Keeps enabled and checked states in step with the game.
+        pub fn sync(&mut self, can_undo: bool, draw: DrawMode) {
+            if self.shown == Some((can_undo, draw)) {
+                return;
+            }
+            self.shown = Some((can_undo, draw));
+            self.undo.set_enabled(can_undo);
+            self.draw_one.set_checked(draw == DrawMode::One);
+            self.draw_three.set_checked(draw == DrawMode::Three);
         }
     }
 }
@@ -205,6 +310,13 @@ mod tests {
             if let Block::Paragraph(t) | Block::Bullet(t) = block {
                 assert_eq!(t.matches("**").count() % 2, 0, "unbalanced ** in: {t}");
             }
+        }
+    }
+
+    #[test]
+    fn every_menu_command_round_trips_through_its_id() {
+        for c in MenuCommand::ALL {
+            assert_eq!(MenuCommand::from_id(c.id()), Some(c));
         }
     }
 

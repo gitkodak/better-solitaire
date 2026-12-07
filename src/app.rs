@@ -346,6 +346,7 @@ pub struct SolitaireApp {
     show_help: bool,
     show_about: bool,
     show_appearance: bool,
+    show_settings: bool,
     deck: art::Deck,
     back: art::Back,
     #[cfg(target_os = "macos")]
@@ -411,6 +412,7 @@ impl SolitaireApp {
             show_help: demo == "help",
             show_about: demo == "about",
             show_appearance: demo == "appearance",
+            show_settings: demo == "settings",
             deck: art::Deck::Classic,
             back: art::Back::BlueLattice,
             #[cfg(target_os = "macos")]
@@ -617,10 +619,11 @@ impl SolitaireApp {
         if hint {
             self.request_hint();
         }
-        if undo && self.rage.is_none() {
+        // On macOS the menu bar owns Cmd+Z and Cmd+N (see run_menu_command).
+        if undo && self.rage.is_none() && cfg!(not(target_os = "macos")) {
             self.undo();
         }
-        if new {
+        if new && cfg!(not(target_os = "macos")) {
             self.new_game();
         }
     }
@@ -875,12 +878,11 @@ impl SolitaireApp {
             }
             ui.separator();
             ui.label("Draw");
-            let before = self.draw_mode;
-            ui.selectable_value(&mut self.draw_mode, DrawMode::One, "1");
-            ui.selectable_value(&mut self.draw_mode, DrawMode::Three, "3");
-            if self.draw_mode != before && self.game.moves == 0 {
-                // Nothing played yet: switch this deal over instead of waiting.
-                self.game = Game::new(self.game.seed, self.draw_mode);
+            let mut mode = self.draw_mode;
+            ui.selectable_value(&mut mode, DrawMode::One, "1");
+            ui.selectable_value(&mut mode, DrawMode::Three, "3");
+            if mode != self.draw_mode {
+                self.set_draw_mode(mode);
             }
             if self.draw_mode != self.game.draw_mode {
                 ui.weak("(next game)");
@@ -888,28 +890,17 @@ impl SolitaireApp {
             ui.separator();
             ui.label("Card size");
             ui.add(egui::Slider::new(&mut self.card_w, MIN_CARD_W..=MAX_CARD_W).show_value(false));
-            ui.separator();
-            if ui.button("Appearance").clicked() {
-                self.show_appearance = !self.show_appearance;
-            }
-            ui.menu_button("Options", |ui| {
-                ui.label("Card animation speed");
-                ui.add(
-                    egui::Slider::new(&mut self.anim_ms, 0.0..=MAX_ANIM_MS)
-                        .step_by(10.0)
-                        .custom_formatter(|v, _| if v == 0.0 { "instant".into() } else { format!("{v:.0} ms") }),
-                );
-                ui.weak("Lower is faster. 0 turns animation off.");
-                ui.separator();
-                ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
-                if ui.button("Preview win celebration").clicked() {
-                    let ctx = ui.ctx().clone();
-                    self.preview_celebration(&ctx);
-                    ui.close();
-                }
-            });
-            // macOS gets these in the real menu bar instead.
+            // macOS has these in the real menu bar (Settings, View, Help).
             if cfg!(not(target_os = "macos")) {
+                ui.separator();
+                if ui.button("Appearance").clicked() {
+                    self.show_appearance = !self.show_appearance;
+                }
+                ui.menu_button("Options", |ui| {
+                    if self.settings_ui(ui) {
+                        ui.close();
+                    }
+                });
                 ui.menu_button("Help", |ui| {
                     if ui.button("Better Solitaire Help  (F1)").clicked() {
                         self.show_help = true;
@@ -1153,6 +1144,57 @@ impl SolitaireApp {
         }
     }
 
+    /// Animation and celebration settings. Returns true if it started a
+    /// celebration preview (so a containing menu can close).
+    fn settings_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        ui.label("Card animation speed");
+        ui.add(
+            egui::Slider::new(&mut self.anim_ms, 0.0..=MAX_ANIM_MS)
+                .step_by(10.0)
+                .custom_formatter(|v, _| if v == 0.0 { "instant".into() } else { format!("{v:.0} ms") }),
+        );
+        ui.weak("Lower is faster. 0 turns animation off.");
+        ui.separator();
+        ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
+        if ui.button("Preview win celebration").clicked() {
+            let ctx = ui.ctx().clone();
+            self.preview_celebration(&ctx);
+            return true;
+        }
+        false
+    }
+
+    fn set_draw_mode(&mut self, mode: DrawMode) {
+        self.draw_mode = mode;
+        if self.game.moves == 0 && self.game.draw_mode != mode {
+            // Nothing played yet: switch this deal over instead of waiting.
+            self.game = Game::new(self.game.seed, mode);
+            self.pending_deal_anim = true;
+        }
+    }
+
+    fn run_menu_command(&mut self, ctx: &egui::Context, cmd: MenuCommand) {
+        match cmd {
+            MenuCommand::Help => self.show_help = true,
+            MenuCommand::About => self.show_about = true,
+            MenuCommand::Settings => self.show_settings = true,
+            MenuCommand::Appearance => self.show_appearance = true,
+            MenuCommand::NewGame => self.new_game(),
+            MenuCommand::Undo => {
+                if self.rage.is_none() {
+                    self.undo();
+                }
+            }
+            MenuCommand::Hint => self.request_hint(),
+            MenuCommand::RageQuit => self.rage_quit(),
+            MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
+            MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
+            MenuCommand::PreviewCelebration => self.preview_celebration(ctx),
+            MenuCommand::BiggerCards => self.card_w = (self.card_w + 10.0).min(MAX_CARD_W),
+            MenuCommand::SmallerCards => self.card_w = (self.card_w - 10.0).max(MIN_CARD_W),
+        }
+    }
+
     /// Pick the card faces, card back (and later the table).
     fn appearance_ui(&mut self, ui: &mut egui::Ui) {
         const THUMB_W: f32 = 56.0;
@@ -1245,10 +1287,13 @@ impl eframe::App for SolitaireApp {
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "macos")]
-        while let Some(cmd) = self.menu.as_ref().and_then(|m| m.poll()) {
-            match cmd {
-                MenuCommand::Help => self.show_help = true,
-                MenuCommand::About => self.show_about = true,
+        {
+            while let Some(cmd) = self.menu.as_ref().and_then(|m| m.poll()) {
+                self.run_menu_command(ctx, cmd);
+            }
+            let (can_undo, draw) = (self.game.can_undo() && self.rage.is_none(), self.draw_mode);
+            if let Some(menu) = &mut self.menu {
+                menu.sync(can_undo, draw);
             }
         }
         if !self.root_made_opaque {
@@ -1311,6 +1356,14 @@ impl eframe::App for SolitaireApp {
             .max_width(900.0)
             .vscroll(true)
             .show(&ctx, help::help_ui);
+        let mut open = self.show_settings;
+        egui::Window::new("Settings")
+            .open(&mut open)
+            .resizable(false)
+            .show(&ctx, |ui| {
+                self.settings_ui(ui);
+            });
+        self.show_settings = open;
         let mut open = self.show_appearance;
         egui::Window::new("Appearance")
             .open(&mut open)

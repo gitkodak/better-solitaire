@@ -89,8 +89,23 @@ the game was already lost (or never winnable at all).
 - **F1**: this help
 - **Cmd+Z** (Ctrl+Z on Windows and Linux): undo
 - **Cmd+N** (Ctrl+N): new game
+- **Cmd+,** (Mac): settings
+- **Cmd+=** and **Cmd+-** (Mac): larger and smaller cards
 
-## Options
+## Menus
+
+On a Mac, everything lives in the menu bar at the top of the screen:
+
+- **Better Solitaire**: About, Settings, Hide, Quit.
+- **Game**: New Game, Undo, Hint, Rage Quit, Draw 1 or Draw 3, and a preview
+  of the win celebration.
+- **View**: Appearance, Larger Cards, Smaller Cards.
+- **Help**: this help.
+
+On Windows and Linux, the same things are in the toolbar: Appearance, Options,
+and Help.
+
+## Settings
 
 - **Card size**: the slider in the toolbar. Cards are drawn fresh at every size,
   so they stay sharp.
@@ -99,6 +114,17 @@ the game was already lost (or never winnable at all).
   across your whole screen. Clicks pass straight through them. Click the table
   to skip the celebration.
 - **Preview win celebration**: see one without winning.
+
+## Appearance
+
+Choose the card faces and the card back:
+
+- **Classic**: the standard look.
+- **Large print**: big corner numbers with the suit beside them, easy to read
+  when cards are small or tightly stacked.
+- **Card backs**: six colors and patterns.
+
+Red suits use a bright red so they stand out clearly from black ones.
 
 ## Deal numbers
 
