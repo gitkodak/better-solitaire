@@ -24,8 +24,8 @@ Developer tools are hidden from players. Turn them on with either:
 
 Dev mode adds:
 
-- a **Developer** menu on macOS with **Preview Win Celebration** and
-  **Preview Trash Can**
+- a **Developer** menu on macOS with **Preview Win Celebration**,
+  **Preview Trash Can**, and **Rage Quit: Punch / Sweep / Kick**
 - a **Preview win celebration (dev)** button in Settings (and in the Options
   menu on Windows and Linux)
 
@@ -37,7 +37,8 @@ player's settings.
 
 - `win`: a finished board, so auto-complete and the win celebration play
 - `hint`: deal #523323127 with a hint requested at once
-- `rage`: rage quits as soon as the deal has landed
+- `rage`: rage quits as soon as the deal has landed (random style);
+  `rage-punch`, `rage-sweep`, `rage-kick` pick one
 - `abandon`: plays a few moves, then starts a new game (shows the
   last-game note)
 - `stuck`: "Am I stuck?" already unlocked

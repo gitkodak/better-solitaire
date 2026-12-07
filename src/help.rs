@@ -45,10 +45,13 @@ pub enum MenuCommand {
     AmIStuck,
     PreviewTrash,
     Records,
+    RagePunch,
+    RageSweep,
+    RageKick,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 20] = [
+    const ALL: [MenuCommand; 23] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -69,6 +72,9 @@ impl MenuCommand {
         MenuCommand::AmIStuck,
         MenuCommand::PreviewTrash,
         MenuCommand::Records,
+        MenuCommand::RagePunch,
+        MenuCommand::RageSweep,
+        MenuCommand::RageKick,
     ];
 
     /// The difficulty a level command selects.
@@ -105,6 +111,9 @@ impl MenuCommand {
             MenuCommand::AmIStuck => "am_i_stuck",
             MenuCommand::PreviewTrash => "preview_trash",
             MenuCommand::Records => "records",
+            MenuCommand::RagePunch => "rage_punch",
+            MenuCommand::RageSweep => "rage_sweep",
+            MenuCommand::RageKick => "rage_kick",
         }
     }
 
@@ -231,6 +240,10 @@ mod native {
                     &[
                         &item(C::PreviewCelebration, "Preview Win Celebration", None),
                         &item(C::PreviewTrash, "Preview Trash Can", None),
+                        &PredefinedMenuItem::separator(),
+                        &item(C::RagePunch, "Rage Quit: Punch", None),
+                        &item(C::RageSweep, "Rage Quit: Sweep", None),
+                        &item(C::RageKick, "Rage Quit: Kick", None),
                     ],
                 )
                 .ok()?;

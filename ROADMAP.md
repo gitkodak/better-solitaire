@@ -32,6 +32,9 @@
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
+- **Rage quit styles**: punch (crack, blast), arm sweep (cards go as the arm
+  reaches them), kick (table jumps, cards fly up); one picked at random;
+  Developer menu and demo states to trigger each
 - **Records** per draw mode and level (played, won, win %, streaks, best
   time, fewest moves, high score) in records.txt; gold ribbons in the win box
   for each new record (first win, best time, fewest moves, high score, best
@@ -55,9 +58,10 @@
 
 ## Planned
 
-- **Rage quit variations**: different animations and different ways to
-  throw the cards, picked at random: e.g. a hand and arm swiping across the
-  table, a foot kicking the cards, alongside the current punch
+- **More rage quit variations**: punch, arm sweep and kick are done (random
+  pick per rage quit). Ideas for more: flipping the whole table, a karate
+  chop that splits it, a gust of wind, a cat jumping on the table. Polish:
+  the boot reads as a box; give it a clearer boot silhouette
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot), e.g. Spider (1, 2 and 4 suits),
   FreeCell, Pyramid, TriPeaks, Yukon. Each needs its own rules, layout and

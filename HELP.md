@@ -144,8 +144,9 @@ without giving away how. (Use **Hint** if you want a move.)
 
 ## Rage quit
 
-Had enough? **Rage quit** punches the table: it cracks, and every card goes
-flying off it. Then you find out whether you could still have won, or whether
+Had enough? **Rage quit** gives up with style, in one of several ways picked
+at random: a punch that cracks the table and blasts the cards away, an arm
+that sweeps the table clear, or a kick that sends everything flying. Then you find out whether you could still have won, or whether
 the game was already lost (or never winnable at all).
 
 ## Keyboard
@@ -208,5 +209,4 @@ always produces the same deal.
 
 ## Coming soon
 
-- **More ways to rage quit**: an arm sweeping the table clear, a kick, and
-  more.
+- **More ways to rage quit.**

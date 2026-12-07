@@ -16,10 +16,10 @@ use crate::backgrounds::{self, Background};
 use crate::cards::{Card, SplitMix64, Suit};
 use crate::deal_bank;
 use crate::difficulty::Difficulty;
-use crate::celebrate::{BlastSetup, Celebration, Setup, Style};
+use crate::celebrate::{BlastSetup, Celebration, Setup, Style, Throw};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::help::{self, MenuCommand};
-use crate::rage::Crack;
+use crate::rage::{self as rage_fx, Crack, Style as RageStyle};
 use crate::records::{self, NewRecord, Records};
 use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
@@ -345,10 +345,15 @@ struct ShownHint {
 }
 
 struct Rage {
+    style: RageStyle,
     started: Instant,
-    /// Where the punch landed, in window coordinates.
+    /// Where the blow lands, in window coordinates: the punch's impact, the
+    /// kick's point on the bottom edge, or the sweep's start (hand position)
+    /// with `sweep_dir` giving its direction.
     impact: Pos2,
-    crack: Crack,
+    sweep_dir: f32,
+    /// Only a punch cracks the table.
+    crack: Option<Crack>,
     /// The cards have been thrown (they are no longer drawn on the table).
     launched: bool,
     /// What became of the game, worked out in the background.
@@ -609,7 +614,7 @@ impl SolitaireApp {
             notice: None,
             last_game: None,
             stuck_job: None,
-            demo_rage: demo == "rage",
+            demo_rage: demo.starts_with("rage"),
             demo_abandon: demo == "abandon",
             show_help: demo == "help",
             show_about: demo == "about",
@@ -1171,7 +1176,13 @@ impl SolitaireApp {
 
     /// Punch the table: crack, shake, and (a moment later) every card flies
     /// off. Meanwhile the solver works out whether the game could be won.
+    /// Rage quit in a random style (or the given one, for dev mode).
     fn rage_quit(&mut self) {
+        let style = RageStyle::ALL[self.rng.below(RageStyle::ALL.len() as u64) as usize];
+        self.rage_quit_as(style);
+    }
+
+    fn rage_quit_as(&mut self, style: RageStyle) {
         if self.rage.is_some() || self.trash.is_some() || self.game.board.is_won() {
             return;
         }
@@ -1182,12 +1193,33 @@ impl SolitaireApp {
         self.timer.stop();
         let a = self.board_area;
         let (fx, fy) = (self.rng.below(1000) as f32 / 1000.0, self.rng.below(1000) as f32 / 1000.0);
-        let impact = pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.35 * fy));
-        let crack = Crack::new(self.rng.next_u64(), fit_card_width(self.card_w, self.board_area));
+        let card_w = fit_card_width(self.card_w, self.board_area);
+        let sweep_dir = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
+        let (impact, crack) = match style {
+            RageStyle::Punch => (
+                pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.35 * fy)),
+                Some(Crack::new(self.rng.next_u64(), card_w)),
+            ),
+            // The hand starts just off the side it comes from, at tableau height.
+            RageStyle::Sweep => {
+                let x = if sweep_dir > 0.0 { a.left() - card_w } else { a.right() + card_w };
+                (pos2(x, a.top() + a.height() * (0.3 + 0.2 * fy)), None)
+            }
+            RageStyle::Kick => (pos2(a.left() + a.width() * (0.35 + 0.3 * fx), a.bottom()), None),
+        };
 
         self.record_loss();
         let rx = self.judge_game();
-        self.rage = Some(Rage { started: Instant::now(), impact, crack, launched: false, rx: Some(rx), fate: None });
+        self.rage = Some(Rage {
+            style,
+            started: Instant::now(),
+            impact,
+            sweep_dir,
+            crack,
+            launched: false,
+            rx: Some(rx),
+            fate: None,
+        });
     }
 
     fn rage_step(&mut self, ctx: &egui::Context) {
@@ -1208,7 +1240,17 @@ impl SolitaireApp {
         if rage.started.elapsed() < RAGE_SHAKE.max(RAGE_CRACK_GROW) {
             ctx.request_repaint();
         }
-        if rage.launched || rage.started.elapsed() < RAGE_LAUNCH {
+        // The punch and kick throw the cards when they connect; the sweep's
+        // cards each wait for the arm to reach them.
+        let launch_at = match rage.style {
+            RageStyle::Punch => RAGE_LAUNCH,
+            RageStyle::Sweep => Duration::ZERO,
+            RageStyle::Kick => Duration::from_secs_f32(rage_fx::KICK_HIT),
+        };
+        if rage.started.elapsed() < Duration::from_secs(2) {
+            ctx.request_repaint();
+        }
+        if rage.launched || rage.started.elapsed() < launch_at {
             return;
         }
         rage.launched = true;
@@ -1221,10 +1263,16 @@ impl SolitaireApp {
             .flat_map(|&p| board.pile(p).iter())
             .map(|c| (key(*c), c.face_up, rects[&key(*c)].center() + origin.to_vec2()))
             .collect();
-        let impact = self.rage.as_ref().expect("checked").impact + origin.to_vec2();
+        let rage = self.rage.as_ref().expect("checked");
+        let impact = rage.impact + origin.to_vec2();
+        let throw = match rage.style {
+            RageStyle::Punch => Throw::Radial { impact },
+            RageStyle::Kick => Throw::Kick { origin: impact },
+            RageStyle::Sweep => Throw::Sweep { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::SWEEP_SPEED },
+        };
         let sim = Celebration::blast(BlastSetup {
             cards,
-            impact,
+            throw,
             card_size: layout.size(),
             bounds,
             seed: self.rng.next_u64(),
@@ -1235,16 +1283,47 @@ impl SolitaireApp {
     /// Board shake right after the punch.
     fn shake(&self) -> Vec2 {
         let Some(rage) = &self.rage else { return Vec2::ZERO };
-        let t = rage.started.elapsed();
-        if t >= RAGE_SHAKE {
-            return Vec2::ZERO;
+        let t = rage.started.elapsed().as_secs_f32();
+        match rage.style {
+            RageStyle::Punch => {
+                if t >= RAGE_SHAKE.as_secs_f32() {
+                    return Vec2::ZERO;
+                }
+                let k = 1.0 - t / RAGE_SHAKE.as_secs_f32();
+                vec2((t * 90.0).sin(), (t * 73.0).cos()) * 12.0 * k
+            }
+            // The table jumps when the boot connects.
+            RageStyle::Kick => {
+                let u = t - rage_fx::KICK_HIT;
+                if !(0.0..0.45).contains(&u) {
+                    return Vec2::ZERO;
+                }
+                let k = 1.0 - u / 0.45;
+                vec2((u * 60.0).sin() * 4.0, -(u * 40.0).cos().abs() * 22.0) * k
+            }
+            RageStyle::Sweep => Vec2::ZERO,
         }
-        let (t, k) = (t.as_secs_f32(), 1.0 - t.as_secs_f32() / RAGE_SHAKE.as_secs_f32());
-        vec2((t * 90.0).sin(), (t * 73.0).cos()) * 12.0 * k
+    }
+
+    /// The arm or boot, drawn over the table.
+    fn paint_rage_limb(&self, painter: &egui::Painter) {
+        let Some(rage) = &self.rage else { return };
+        let t = rage.started.elapsed().as_secs_f32();
+        let card_w = fit_card_width(self.card_w, self.board_area);
+        match rage.style {
+            RageStyle::Sweep => {
+                rage_fx::paint_sweep(painter, self.board_area, card_w, rage.impact.x, rage.sweep_dir, rage.impact.y, t);
+            }
+            RageStyle::Kick => {
+                rage_fx::paint_kick(painter, self.board_area, card_w, rage.impact.x, t);
+            }
+            RageStyle::Punch => {}
+        }
     }
 
     fn rage_overlay(&mut self, ctx: &egui::Context) {
         let Some(rage) = &self.rage else { return };
+        let rage_style = rage.style;
         let message = match rage.fate {
             None => "Checking whether this game could have been won...".to_string(),
             Some(Fate::StillWinnable) => "Ouch. You could still have won this one.".to_string(),
@@ -1264,6 +1343,7 @@ impl SolitaireApp {
                 egui::Frame::popup(ui.style()).inner_margin(20.0).show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.heading(egui::RichText::new("Rage quit").color(RAGE_RED));
+                        ui.weak(rage_style.flavour());
                         ui.label(message);
                         ui.weak(stats);
                         if ui.button("New game").clicked() {
@@ -1559,6 +1639,7 @@ impl SolitaireApp {
         self.paint_background(&painter, &ctx, area);
         let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
         self.paint(&painter, &ctx, px, pointer);
+        self.paint_rage_limb(&painter);
         self.paint_hint_note(&painter, area);
         if let Some((text, _)) = &self.notice {
             let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(16.0), Color32::WHITE);
@@ -1616,7 +1697,9 @@ impl SolitaireApp {
         }
         if let Some(rage) = &self.rage {
             let grow = rage.started.elapsed().as_secs_f32() / RAGE_CRACK_GROW.as_secs_f32();
-            rage.crack.paint(painter, rage.impact + shake, grow);
+            if let Some(crack) = &rage.crack {
+                crack.paint(painter, rage.impact + shake, grow);
+            }
             if rage.launched {
                 return; // The cards are in the air (or gone).
             }
@@ -1766,6 +1849,15 @@ impl SolitaireApp {
             MenuCommand::PreviewCelebration => {
                 if self.dev {
                     self.preview_celebration(ctx);
+                }
+            }
+            MenuCommand::RagePunch | MenuCommand::RageSweep | MenuCommand::RageKick => {
+                if self.dev {
+                    self.rage_quit_as(match cmd {
+                        MenuCommand::RagePunch => RageStyle::Punch,
+                        MenuCommand::RageSweep => RageStyle::Sweep,
+                        _ => RageStyle::Kick,
+                    });
                 }
             }
             MenuCommand::PreviewTrash => {
@@ -2127,7 +2219,12 @@ impl eframe::App for SolitaireApp {
         }
         if self.demo_rage && self.board_area.is_positive() && !self.tweens.active() {
             self.demo_rage = false;
-            self.rage_quit();
+            match std::env::var("BETTER_SOLITAIRE_DEMO").as_deref() {
+                Ok("rage-punch") => self.rage_quit_as(RageStyle::Punch),
+                Ok("rage-sweep") => self.rage_quit_as(RageStyle::Sweep),
+                Ok("rage-kick") => self.rage_quit_as(RageStyle::Kick),
+                _ => self.rage_quit(),
+            }
         }
         self.rage_step(ctx);
         self.trash_step(ctx);

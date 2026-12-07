@@ -62,11 +62,24 @@ pub struct Setup {
     pub seed: u64,
 }
 
+/// How a rage quit throws the cards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Throw {
+    /// Everything blasts away from one point (the punch).
+    Radial { impact: Pos2 },
+    /// An arm sweeps across at `speed` points a second from `start_x`, in
+    /// direction `dir` (+1 left to right, -1 right to left); each card goes
+    /// when the arm reaches it.
+    Sweep { start_x: f32, dir: f32, speed: f32 },
+    /// A kick from below at `origin`: cards fly up and away.
+    Kick { origin: Pos2 },
+}
+
 /// Where the rage-quit blast comes from and what it throws.
 pub struct BlastSetup {
     /// Every card to throw: identity, whether it shows its face, center.
     pub cards: Vec<(CardKey, bool, Pos2)>,
-    pub impact: Pos2,
+    pub throw: Throw,
     pub card_size: Vec2,
     pub bounds: Rect,
     pub seed: u64,
@@ -129,7 +142,7 @@ pub struct Celebration {
     card: Vec2,
     rng: SplitMix64,
     launched_per_foundation: [usize; 4],
-    impact: Pos2,
+    throw: Throw,
 }
 
 impl Celebration {
@@ -168,7 +181,7 @@ impl Celebration {
             card: setup.card_size,
             rng: SplitMix64::new(setup.seed),
             launched_per_foundation: [0; 4],
-            impact: Pos2::ZERO,
+            throw: Throw::Radial { impact: Pos2::ZERO },
         };
         let centers: Vec<Pos2> = setup.foundations.iter().map(|(_, p)| *p).collect();
         let mid = centers.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / centers.len() as f32;
@@ -190,10 +203,14 @@ impl Celebration {
             card: setup.card_size,
             rng: SplitMix64::new(setup.seed),
             launched_per_foundation: [0; 4],
-            impact: setup.impact,
+            throw: setup.throw,
         };
         for (card, face_up, pos) in setup.cards {
-            let delay = pos.distance(setup.impact) / 3000.0 + c.range(0.0, 0.04);
+            let delay = match setup.throw {
+                Throw::Radial { impact } => pos.distance(impact) / 3000.0,
+                Throw::Sweep { start_x, dir, speed } => ((pos.x - start_x) * dir).max(0.0) / speed,
+                Throw::Kick { origin } => pos.distance(origin) / 5000.0,
+            } + c.range(0.0, 0.04);
             c.flyers.push(Flyer {
                 card,
                 face_up,
@@ -209,7 +226,11 @@ impl Celebration {
                 last_stamp: pos,
             });
         }
-        c.burst(setup.impact, 90, 700.0, &DEBRIS_COLORS);
+        match setup.throw {
+            Throw::Radial { impact } => c.burst(impact, 90, 700.0, &DEBRIS_COLORS),
+            Throw::Kick { origin } => c.burst(origin, 60, 900.0, &DEBRIS_COLORS),
+            Throw::Sweep { .. } => {}
+        }
         c
     }
 
@@ -259,20 +280,29 @@ impl Celebration {
                 let vx = self.range(-260.0, 260.0);
                 (vec2(vx, -self.range(1100.0, 1700.0)), self.sign() * self.range(1.0, 5.0))
             }
-            Style::Blast => {
-                let away = self.flyers[i].pos - self.impact;
-                let dir = if away.length() < 1.0 {
-                    let a = self.range(-PI, PI);
-                    vec2(a.cos(), a.sin())
-                } else {
-                    away.normalized()
-                };
-                // Closer cards take more of the punch.
-                let punch = (1.0 - away.length() / 1500.0).clamp(0.4, 1.0);
-                let speed = self.range(900.0, 1700.0) * punch;
-                let lift = self.range(250.0, 600.0);
-                (dir * speed - vec2(0.0, lift), self.sign() * self.range(3.0, 12.0))
-            }
+            Style::Blast => match self.throw {
+                Throw::Radial { impact } | Throw::Kick { origin: impact } => {
+                    let kick = matches!(self.throw, Throw::Kick { .. });
+                    let away = self.flyers[i].pos - impact;
+                    let dir = if away.length() < 1.0 {
+                        let a = self.range(-PI, 0.0);
+                        vec2(a.cos(), a.sin())
+                    } else {
+                        away.normalized()
+                    };
+                    // Closer cards take more of the blow.
+                    let punch = (1.0 - away.length() / 1500.0).clamp(0.4, 1.0);
+                    let speed = self.range(900.0, 1700.0) * punch * if kick { 1.2 } else { 1.0 };
+                    let lift = if kick { self.range(700.0, 1100.0) } else { self.range(250.0, 600.0) };
+                    (dir * speed - vec2(0.0, lift), self.sign() * self.range(3.0, 12.0))
+                }
+                Throw::Sweep { dir, .. } => {
+                    // Swept along with the arm, tumbling, a little upward.
+                    let vx = dir * self.range(1000.0, 1700.0);
+                    let vy = -self.range(150.0, 650.0);
+                    (vec2(vx, vy), dir * self.range(4.0, 11.0))
+                }
+            },
         };
         let f = &mut self.flyers[i];
         f.launched = true;
@@ -364,6 +394,13 @@ impl Celebration {
                 .to_vec();
             painter.add(Shape::convex_polygon(pts, c.color, Stroke::NONE));
         }
+        // A blast's cards stay put on the table until they are hit.
+        if self.style == Style::Blast {
+            for f in self.flyers.iter().filter(|f| !f.launched) {
+                let rect = Rect::from_center_size(f.pos + offset, self.card);
+                painter.image(tex(f.card, f.face_up), rect, uv, Color32::WHITE);
+            }
+        }
         for f in self.flyers.iter().filter(|f| f.launched && !f.done) {
             let center = f.pos + offset;
             let mut mesh = Mesh::with_texture(tex(f.card, f.face_up));
@@ -440,7 +477,7 @@ mod tests {
             .collect();
         let mut c = Celebration::blast(BlastSetup {
             cards: cards.clone(),
-            impact,
+            throw: Throw::Radial { impact },
             card_size: vec2(100.0, 140.0),
             bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
             seed: 4,
@@ -464,6 +501,51 @@ mod tests {
         assert!(c.finished());
         assert!(c.flyers.iter().all(|f| f.done && f.age < 14.0), "every card leaves the screen");
         assert_eq!(c.launched_per_foundation, [0; 4]);
+    }
+
+    #[test]
+    fn sweep_hits_cards_in_order_and_throws_them_its_way() {
+        let cards: Vec<(CardKey, bool, Pos2)> =
+            (0..10).map(|i| ((1 + i as u8, Suit::Spades), true, pos2(100.0 + 100.0 * i as f32, 300.0))).collect();
+        for dir in [1.0, -1.0] {
+            let start_x = if dir > 0.0 { 0.0 } else { 1200.0 };
+            let c = Celebration::blast(BlastSetup {
+                cards: cards.clone(),
+                throw: Throw::Sweep { start_x, dir, speed: 2000.0 },
+                card_size: vec2(80.0, 112.0),
+                bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
+                seed: 2,
+            });
+            let order: Vec<f32> = c.flyers.iter().map(|f| f.launch_at).collect();
+            // Cards further along the sweep go later (allowing for jitter).
+            let (first, last) = if dir > 0.0 { (order[0], order[9]) } else { (order[9], order[0]) };
+            assert!(last > first + 0.3, "dir {dir}: {order:?}");
+            let mut c = c;
+            for _ in 0..60 {
+                c.last -= std::time::Duration::from_millis(16);
+                c.step();
+            }
+            assert!(c.flyers.iter().filter(|f| f.launched).all(|f| f.vel.x * dir > 0.0 || f.done));
+        }
+    }
+
+    #[test]
+    fn kick_sends_cards_upward() {
+        let cards: Vec<(CardKey, bool, Pos2)> =
+            (0..8).map(|i| ((1 + i as u8, Suit::Hearts), true, pos2(200.0 + 100.0 * i as f32, 400.0))).collect();
+        let mut c = Celebration::blast(BlastSetup {
+            cards,
+            throw: Throw::Kick { origin: pos2(600.0, 880.0) },
+            card_size: vec2(80.0, 112.0),
+            bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
+            seed: 3,
+        });
+        for _ in 0..12 {
+            c.last -= std::time::Duration::from_millis(16);
+            c.step();
+        }
+        assert!(c.flyers.iter().all(|f| f.launched));
+        assert!(c.flyers.iter().all(|f| f.vel.y < 0.0), "kicked cards head up");
     }
 
     #[test]
