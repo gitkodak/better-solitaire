@@ -1,0 +1,112 @@
+# Better Solitaire help
+
+## The goal
+
+Move all 52 cards to the four foundation piles at the top right, one pile per
+suit, in order from Ace up to King.
+
+## The table
+
+- **Stock** (top left): the face-down pile you draw from.
+- **Waste** (next to the stock): cards you have drawn. Only the top card can
+  be played.
+- **Foundations** (top right): where you build each suit from Ace to King.
+- **Tableau** (the seven columns): build downward in alternating colors, for
+  example a red 7 on a black 8. Face-down cards turn over when uncovered.
+
+## Rules
+
+- On the tableau, a card goes on the next higher card of the opposite color.
+- You can move a whole face-up run (like 9, 8, 7) together.
+- Only a King, or a run starting with a King, can go into an empty column.
+- When the stock runs out, click its empty spot to turn the waste back over
+  and go through it again. There is no limit on passes.
+
+## Draw 1 or draw 3
+
+- **Draw 1**: each click on the stock turns over one card. Easier.
+- **Draw 3**: each click turns over three, and only the top one is playable.
+  Harder, because the cards in between are only reachable on later passes.
+
+The setting applies to your next game. If you have not moved yet, it switches
+the current deal straight away.
+
+## Moving cards
+
+- **Click** a card to send it to the best spot: its foundation if it fits
+  there, otherwise a column it can go on.
+- **Drag** a card or run to put it exactly where you want.
+- When every card is face up and the stock is empty, the game finishes itself.
+
+## Hints
+
+Click **Hint** or press **H**. The move is outlined in gold with an arrow
+showing where it goes.
+
+Hints come from the solver, which looks for a way to actually win from your
+current position, so a hint points you toward a win rather than just any legal
+move. Hints prefer moves on the table; they only say to draw from the stock when
+no move on the table leads to a win.
+
+If there is no proven win from your position, the hint says so and suggests its
+best guess instead:
+
+- "This game can't be won from here." The solver checked every possibility.
+- "No sure win found in time." The solver ran out of time before it could
+  decide.
+
+## What "winnable" means
+
+The solver decides whether a game can be won by someone who could see every
+face-down card. That is the standard way to define a winnable deal. You can't
+see those cards, so even good play sometimes turns a winnable game into an
+unwinnable one, and a few deals can never be won at all.
+
+Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
+
+## Scoring
+
+- Waste to tableau: +5
+- Any card to a foundation: +10
+- Turning over a tableau card: +5
+- Foundation back to tableau: -15
+- Turning the waste back over: -100 in draw 1, -20 in draw 3
+- Time: -2 points every 10 seconds
+- Winning in 30 seconds or more earns a time bonus
+
+The score never goes below zero. Undo restores your score but still counts as a
+move.
+
+## Keyboard
+
+- **H**: hint
+- **Cmd+Z** (Ctrl+Z on Windows and Linux): undo
+- **Cmd+N** (Ctrl+N): new game
+
+## Options
+
+- **Card size**: the slider in the toolbar. Cards are drawn fresh at every size,
+  so they stay sharp.
+- **Card animation speed**: from slow to instant.
+- **Let celebrations fly outside the window**: when you win, cards can fly
+  across your whole screen. Clicks pass straight through them. Click the table
+  to skip the celebration.
+- **Preview win celebration**: see one without winning.
+
+## Deal numbers
+
+Every game shows its deal number in the toolbar. The same number always
+produces the same deal.
+
+## Coming soon
+
+- **Difficulty levels**: Easy, Medium, and Hard deals are always winnable,
+  graded by how hard the win is to find. Dangerous is a plain random shuffle,
+  like classic solitaire, and might not be winnable at all.
+- **Finding out afterward**: when a game ends, you will learn whether the deal
+  was winnable, and whether your play made it unwinnable along the way.
+- **"Am I stuck?"**: once you have played for a while, you can ask whether
+  your game can still be won.
+- **Personal records**: best time, fewest moves, and highest score, each with
+  its own celebration.
+- **Rage quit**: for when you have had enough.

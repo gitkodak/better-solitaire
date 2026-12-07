@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::cards::{Card, Suit};
+use crate::cards::{Card, SplitMix64, Suit};
 use crate::game::{Board, DrawMode, PileId};
 
 const MAX_COL: usize = 20;
@@ -318,17 +318,48 @@ impl State {
         m
     }
 
-    /// Could something useful happen to `e` once it is uncovered?
-    fn worth_exposing(&self, e: C, available: u64) -> bool {
-        self.can_found(e)
-            || (rank(e) > 1 && opposite_suits(e).iter().any(|&s| available & bit(make(s, rank(e) - 1)) != 0))
+    /// Reachable talon cards plus the first face-up card of each column.
+    fn movable(&self, reach: u32) -> u64 {
+        let mut m = 0;
+        for i in 0..7 {
+            if self.down[i] < self.len[i] {
+                m |= bit(self.cols[i][self.down[i] as usize]);
+            }
+        }
+        for at in 0..self.tlen as usize {
+            if reach & (1 << at) != 0 {
+                m |= bit(self.talon[at]);
+            }
+        }
+        m
     }
 
-    fn moves(&self, three: bool) -> Vec<SMove> {
+    /// Is one of the cards that could be stacked on `c` in `cards`?
+    fn could_host(&self, c: C, cards: u64) -> bool {
+        rank(c) > 1 && opposite_suits(c).iter().any(|&s| cards & bit(make(s, rank(c) - 1)) != 0)
+    }
+
+    /// Could something useful happen to `e` once it is uncovered?
+    fn worth_exposing(&self, e: C, cards: u64) -> bool {
+        self.can_found(e) || self.could_host(e, cards)
+    }
+
+    /// `tight` enables the stronger pruning rules (see `Search::tight`).
+    fn moves(&self, three: bool, tight: bool) -> Vec<SMove> {
         let mut out: Vec<(i32, SMove)> = Vec::with_capacity(32);
         let reach = self.reachable(three);
         let available = self.available(reach);
+        // Cards that can move as a unit right now: reachable talon cards and
+        // the bottom card of each face-up run.
+        let movable = if tight { self.movable(reach) } else { available };
         let first_empty = (0..7).find(|&i| self.len[i] == 0);
+        // Only a king can use an empty column. Emptying one while no king
+        // is ready to move in can always wait until one is, losing nothing,
+        // so it is not searched now.
+        let king_waiting = (0..7).any(|i| {
+            let d = self.down[i] as usize;
+            d > 0 && (d as u8) < self.len[i] && rank(self.cols[i][d]) == 13
+        }) || (0..self.tlen as usize).any(|at| reach & (1 << at) != 0 && rank(self.talon[at]) == 13);
 
         for col in 0..7 {
             if let Some(c) = self.top(col) {
@@ -357,7 +388,10 @@ impl State {
             for i in down..len {
                 let c = self.cols[from][i];
                 let whole = i == down;
-                if !whole && !self.worth_exposing(self.cols[from][i - 1], available) {
+                if !whole && !self.worth_exposing(self.cols[from][i - 1], movable) {
+                    continue;
+                }
+                if i == 0 && !king_waiting {
                     continue;
                 }
                 for to in 0..7 {
@@ -476,12 +510,19 @@ pub struct Report {
 
 struct Search<'a> {
     three: bool,
+    /// Stronger pruning: split a run only to uncover a card that can go up
+    /// or that a card able to move right now could land on. Not proven
+    /// complete, so `solve_with` can turn it off to cross-check
+    /// Unwinnable verdicts.
+    tight: bool,
     seen: Seen,
     nodes: u64,
     max_nodes: u64,
     cancel: Option<&'a AtomicBool>,
     path: Vec<SMove>,
     aborted: bool,
+    /// Perturbs move order for restarts; None keeps the heuristic order.
+    jitter: Option<SplitMix64>,
 }
 
 impl Search<'_> {
@@ -506,7 +547,17 @@ impl Search<'_> {
             self.path.truncate(mark);
             return false;
         }
-        for m in s.moves(self.three) {
+        let mut moves = s.moves(self.three, self.tight);
+        if let Some(rng) = &mut self.jitter {
+            // Swap some neighbours: keeps the heuristic order roughly, but
+            // sends the search down different early branches.
+            for i in 1..moves.len() {
+                if rng.below(3) == 0 {
+                    moves.swap(i - 1, i);
+                }
+            }
+        }
+        for m in moves {
             let mut t = s;
             t.apply(m);
             self.path.push(m);
@@ -526,6 +577,39 @@ impl Search<'_> {
 /// Solves from the current position. `cancel` lets a caller abandon a
 /// search whose position is out of date.
 pub fn solve(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Option<&AtomicBool>) -> Report {
+    solve_with(board, mode, max_nodes, cancel, true)
+}
+
+/// `solve` with the stronger pruning rules switchable (for cross-checks).
+pub fn solve_with(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Option<&AtomicBool>, tight: bool) -> Report {
+    // Depth-first search can sink its whole budget into one bad early
+    // choice. Spend half the budget in heuristic order, then restart a few
+    // times with the order perturbed. A restart that finishes its search is
+    // just as conclusive as the first attempt.
+    const RESTARTS: u64 = 3;
+    let first = search_once(board, mode, max_nodes / 2, cancel, tight, None);
+    if first.verdict != Verdict::Unknown {
+        return first;
+    }
+    let mut nodes = first.nodes;
+    for seed in 1..=RESTARTS {
+        let r = search_once(board, mode, max_nodes / 2 / RESTARTS, cancel, tight, Some(SplitMix64::new(seed)));
+        nodes += r.nodes;
+        if r.verdict != Verdict::Unknown {
+            return Report { nodes, ..r };
+        }
+    }
+    Report { verdict: Verdict::Unknown, nodes, solution: Vec::new() }
+}
+
+fn search_once(
+    board: &Board,
+    mode: DrawMode,
+    max_nodes: u64,
+    cancel: Option<&AtomicBool>,
+    tight: bool,
+    jitter: Option<SplitMix64>,
+) -> Report {
     let start = State::from_board(board);
     let three = mode == DrawMode::Three;
     // Deep searches recurse deeply; give them room regardless of caller.
@@ -536,12 +620,14 @@ pub fn solve(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Option<&Atom
             .spawn_scoped(scope, || {
                 let mut search = Search {
                     three,
+                    tight,
                     seen: Seen::default(),
                     nodes: 0,
                     max_nodes,
                     cancel,
                     path: Vec::new(),
                     aborted: false,
+                    jitter,
                 };
                 let won = search.dfs(start);
                 let verdict = if won {
@@ -576,7 +662,7 @@ pub fn solve_for_hint(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Opt
         return full;
     }
     let start = State::from_board(board);
-    let visible = start.moves(mode == DrawMode::Three).into_iter().filter(|m| match *m {
+    let visible = start.moves(mode == DrawMode::Three, true).into_iter().filter(|m| match *m {
         SMove::TalonToFound { at, .. } | SMove::TalonToTab { at, .. } => at as usize + 1 == start.pos as usize,
         _ => true,
     });
@@ -953,6 +1039,71 @@ mod tests {
         );
     }
 
+
+    /// Configurable benchmark for solver work. Env: SOLVER_MODE=1|3,
+    /// SOLVER_SEEDS=a-b or a,b,c, SOLVER_BUDGET=nodes. Lists Unknown seeds.
+    /// `cargo test --release solver_bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn solver_bench() {
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let mode = if env("SOLVER_MODE", "1") == "3" { DrawMode::Three } else { DrawMode::One };
+        let budget: u64 = env("SOLVER_BUDGET", "2000000").parse().unwrap();
+        let spec = env("SOLVER_SEEDS", "1-200");
+        let seeds: Vec<u64> = match spec.split_once('-') {
+            Some((a, b)) => (a.parse().unwrap()..=b.parse().unwrap()).collect(),
+            None => spec.split(',').map(|x| x.trim().parse().unwrap()).collect(),
+        };
+        let (mut w, mut l, mut u, mut nodes) = (0, 0, 0, 0u64);
+        let mut unknown = Vec::new();
+        let t = std::time::Instant::now();
+        for &seed in &seeds {
+            let r = solve(&Board::deal(seed), mode, budget, None);
+            nodes += r.nodes;
+            match r.verdict {
+                Verdict::Winnable => w += 1,
+                Verdict::Unwinnable => l += 1,
+                Verdict::Unknown => {
+                    u += 1;
+                    unknown.push(seed);
+                }
+            }
+        }
+        println!(
+            "BENCH {mode:?} n={} budget={budget}: W {w} L {l} U {u} avg_nodes {} time {:?}",
+            seeds.len(),
+            nodes / seeds.len() as u64,
+            t.elapsed()
+        );
+        println!("UNKNOWN {}", unknown.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(","));
+    }
+
+
+    /// Every Unwinnable verdict from the pruned search must not be
+    /// winnable without the pruning. Env as in solver_bench.
+    /// `cargo test --release solver_crosscheck -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn solver_crosscheck() {
+        let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
+        let mode = if env("SOLVER_MODE", "1") == "3" { DrawMode::Three } else { DrawMode::One };
+        let (a, b) = env("SOLVER_SEEDS", "1-200").split_once('-').map(|(a, b)| (a.parse::<u64>().unwrap(), b.parse::<u64>().unwrap())).unwrap();
+        let (mut checked, mut confirmed) = (0, 0);
+        for seed in a..=b {
+            let board = Board::deal(seed);
+            if solve(&board, mode, 2_000_000, None).verdict != Verdict::Unwinnable {
+                continue;
+            }
+            checked += 1;
+            let strict = solve_with(&board, mode, 10_000_000, None, false);
+            assert_ne!(strict.verdict, Verdict::Winnable, "seed {seed}: pruning hid a win");
+            if strict.verdict == Verdict::Unwinnable {
+                confirmed += 1;
+            }
+        }
+        println!("CROSSCHECK {mode:?}: {checked} unwinnable verdicts, none winnable without pruning, {confirmed} independently confirmed");
+    }
+
     /// Stats over many deals: `cargo test --release solver_stats -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -977,5 +1128,6 @@ mod tests {
         }
     }
 }
+
 
 

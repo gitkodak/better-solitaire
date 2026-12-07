@@ -13,24 +13,56 @@
 - Win celebrations (cascade, fireworks, fountain) that can fly outside the
   game window via a transparent click-through overlay
 - Klondike solver (perfect information) with Winnable / Unwinnable / Unknown
-  verdicts
+  verdicts, run in background threads so the UI never blocks
 - **Hint** (button or H): follows a solver-proven winning line, instant while
   the player keeps following it; falls back to a best-guess move, with a note,
   when no win is proven
 
 ## Planned
 
-- **Solver**: runs in a background thread, never blocks the UI
-- **Winnability indicator**: "still winnable?" during play, from the solver
 - **Difficulty selection**:
-  - Easy: solvable, short and mostly greedy solution
-  - Medium: solvable, needs some planning
-  - Hard: solvable, needs deep lookahead
-  - Dangerous: a raw random deal with no guarantee of a win
+  - Easy: proven winnable, short and mostly greedy solution
+  - Medium: proven winnable, needs some planning
+  - Hard: proven winnable, needs deep lookahead (draw from a pre-solved bank,
+    since hard winnable deals are the ones the solver needs the most effort
+    to prove)
+  - Dangerous: a raw random shuffle with no guarantee of a win, like classic
+    Windows Solitaire; the danger is part of the game
 - Graded deal bank so new games start instantly
-- Persistent settings and per-mode best scores
+- **Winnability, as decided 2026-12-07** (see HELP.md for the player-facing
+  version once built):
+  - No always-on "still winnable?" indicator; it would spoil the game.
+  - **After the fact, always**: when a game ends (win, give up, rage quit),
+    tell the player whether the deal was winnable, and if they lost it, that
+    it became unwinnable (ideally at which move).
+  - **The trash can (Easy, Medium, Hard only), revised 2026-12-07**: a small
+    percentage of games on these levels are deliberately dealt unwinnable as
+    a surprise. At the start of such a game, make a big deal of it: all the
+    cards get thrown into a trash can and the game announces this one was
+    unwinnable. Never in Dangerous (where unwinnable deals happen naturally).
+  - **Mid-game trash can (option, off by default)**: when the player's moves
+    have made the game unwinnable, a small percentage of the time throw the
+    cards in the trash can the same way.
+  - **Undoing the trash can**: the player can tip the trash can upside down
+    and shake it, and all the cards fly back to where they were.
+  - **"Am I stuck?"**: an on-demand check that only becomes available after
+    both a minimum time and a minimum number of moves in the current game
+    (thresholds to tune), so it can't be used as a crutch from the start.
+- Persistent settings
+- **Score tracking / records**: per draw mode (and later per difficulty),
+  keep personal bests such as best time, fewest moves, and highest score,
+  plus games played, games won and win streaks. Beating a record gets its
+  own small celebration animation (distinct from the win celebration, e.g.
+  a "New best time!" banner with a flourish on the stat that improved)
+- **Rage quit**: a button that ends the game with style: the table gets
+  punched (a crack spreads across the felt from the impact point) and the
+  cards go flying off the table, ideally out of the window like the win
+  celebration
 - App icon; Linux and Windows packaging
-- Reduce the solver's Unknown rate (currently 14-19% at 2M positions)
+- Reduce the solver's Unknown rate further. At 2M positions over 500 deals:
+  draw-one 10%, draw-three 13% (down from 14% and 19% after the run-split
+  pruning rule and restarts with perturbed move order)
+- In-app help viewer for HELP.md
 
 ## Look and feel (noted for later)
 
