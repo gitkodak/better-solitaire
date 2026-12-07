@@ -24,7 +24,7 @@ use crate::render::Rasterizer;
 use crate::picture;
 use crate::scoring;
 use crate::settings::{self, PictureMode, Settings, Table};
-use crate::solver::{self, Action, Line, Verdict};
+use crate::solver::{self, Action, Fate, Line, Verdict, ordinal};
 
 const FELT: Color32 = Color32::from_rgb(24, 92, 58);
 const MIN_CARD_W: f32 = 50.0;
@@ -40,6 +40,10 @@ const RAGE_LAUNCH: Duration = Duration::from_millis(120);
 const RAGE_SHAKE: Duration = Duration::from_millis(350);
 const RAGE_CRACK_GROW: Duration = Duration::from_millis(300);
 const RAGE_RED: Color32 = Color32::from_rgb(230, 80, 70);
+/// "Am I stuck?" needs this much play first, so it is not a crutch.
+const STUCK_MIN_TIME: Duration = Duration::from_secs(180);
+const STUCK_MIN_MOVES: u32 = 30;
+const NOTICE_SHOW: Duration = Duration::from_secs(10);
 
 const ALL_PILES: [PileId; 13] = [
     PileId::Stock,
@@ -329,9 +333,9 @@ struct Rage {
     crack: Crack,
     /// The cards have been thrown (they are no longer drawn on the table).
     launched: bool,
-    /// Solver verdicts for (the deal as dealt, the position at the quit).
-    rx: Option<mpsc::Receiver<(Verdict, Verdict)>>,
-    verdicts: Option<(Verdict, Verdict)>,
+    /// What became of the game, worked out in the background.
+    rx: Option<mpsc::Receiver<Fate>>,
+    fate: Option<Fate>,
 }
 
 struct ActiveCelebration {
@@ -376,8 +380,16 @@ pub struct SolitaireApp {
     /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
     demo_hint: bool,
     rage: Option<Rage>,
+    /// A short message over the bottom of the table, and when it appeared.
+    notice: Option<(String, Instant)>,
+    /// Background verdict on the game just abandoned (for the notice).
+    last_game: Option<mpsc::Receiver<Fate>>,
+    /// Background answer to "Am I stuck?".
+    stuck_job: Option<mpsc::Receiver<Verdict>>,
     /// `BETTER_SOLITAIRE_DEMO=rage`: rage quit once the deal has landed.
     demo_rage: bool,
+    /// `BETTER_SOLITAIRE_DEMO=abandon`: play a few moves, then start over.
+    demo_abandon: bool,
     show_help: bool,
     show_about: bool,
     show_appearance: bool,
@@ -444,6 +456,8 @@ impl SolitaireApp {
         let mut game = Game::new(seed, draw_mode);
         match demo.as_str() {
             "win" => game.board = demo_win_board(),
+            // "Am I stuck?" already unlocked.
+            "stuck" => game.moves = STUCK_MIN_MOVES,
             // A deal where the first winning line starts in the stock.
             "hint" => game = Game::new(523_323_127, draw_mode),
             _ => {}
@@ -458,7 +472,11 @@ impl SolitaireApp {
             celebrate_outside: saved.celebrate_outside,
             textures: CardTextures::new(),
             drag: None,
-            timer: Timer::default(),
+            timer: if demo == "stuck" {
+                Timer { started: Instant::now().checked_sub(STUCK_MIN_TIME), frozen: None }
+            } else {
+                Timer::default()
+            },
             tweens: Tweens::default(),
             last_auto: Instant::now(),
             board_area: Rect::NOTHING,
@@ -473,7 +491,11 @@ impl SolitaireApp {
             line: None,
             demo_hint: demo == "hint",
             rage: None,
+            notice: None,
+            last_game: None,
+            stuck_job: None,
             demo_rage: demo == "rage",
+            demo_abandon: demo == "abandon",
             show_help: demo == "help",
             show_about: demo == "about",
             show_appearance: demo == "appearance",
@@ -545,7 +567,88 @@ impl SolitaireApp {
         Layout::new(self.board_area, self.card_w, &self.game.board, self.game.draw_mode)
     }
 
+    /// Starts working out, in the background, what became of the current
+    /// game (see `solver::fate`).
+    fn judge_game(&self) -> mpsc::Receiver<Fate> {
+        let (tx, rx) = mpsc::channel();
+        let line = self.game.line();
+        let mode = self.game.draw_mode;
+        // Banked deals are already proven winnable.
+        let dealt_winnable = self.game_difficulty != Difficulty::Classic && line[0] == Board::deal(self.game.seed);
+        std::thread::spawn(move || {
+            let _ = tx.send(solver::fate(&line, mode, dealt_winnable, 2_000_000, None));
+        });
+        rx
+    }
+
+    fn show_notice(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now()));
+    }
+
+    /// "Am I stuck?" opens up after this much play in the current game.
+    fn stuck_unlocked(&self) -> bool {
+        self.timer.elapsed() >= STUCK_MIN_TIME && self.game.moves >= STUCK_MIN_MOVES
+    }
+
+    fn ask_stuck(&mut self) {
+        if !self.stuck_unlocked() || self.stuck_job.is_some() || self.rage.is_some() || self.game.board.is_won() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (board, mode) = (self.game.board.clone(), self.game.draw_mode);
+        std::thread::spawn(move || {
+            let _ = tx.send(solver::solve(&board, mode, 2_000_000, None).verdict);
+        });
+        self.stuck_job = Some(rx);
+        self.show_notice("Checking...");
+    }
+
+    /// Picks up background answers: "Am I stuck?" and the last game's fate.
+    fn poll_verdicts(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.stuck_job {
+            match rx.try_recv() {
+                Ok(v) => {
+                    self.stuck_job = None;
+                    self.show_notice(match v {
+                        Verdict::Winnable => "Not stuck: you can still win this one.",
+                        Verdict::Unwinnable => "Sorry, you're stuck: this game can't be won from here.",
+                        Verdict::Unknown => "Couldn't tell for sure. If there's a way through, it's a long one.",
+                    });
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.stuck_job = None,
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+        if let Some(rx) = &self.last_game {
+            match rx.try_recv() {
+                Ok(fate) => {
+                    self.last_game = None;
+                    self.show_notice(match fate {
+                        Fate::StillWinnable => "Last game: you could still have won it.".to_string(),
+                        Fate::NeverWinnable => "Last game: that deal could never have been won.".to_string(),
+                        Fate::BecameUnwinnable { after, exact: true } => {
+                            format!("Last game: it was winnable until your {} move.", ordinal(after))
+                        }
+                        Fate::BecameUnwinnable { after, exact: false } => {
+                            format!("Last game: it was lost by your {} move at the latest.", ordinal(after))
+                        }
+                        Fate::Unknown => "Last game: the solver couldn't tell whether it could be won.".to_string(),
+                    });
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.last_game = None,
+                Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+    }
+
     fn new_game(&mut self) {
+        // Abandoning a game in progress: say afterwards whether it was lost.
+        let abandoned = self.game.moves > 0 && !self.game.board.is_won() && self.rage.is_none();
+        self.last_game = abandoned.then(|| self.judge_game());
+        self.stuck_job = None;
+        if !abandoned {
+            self.notice = None;
+        }
         let (seed, level) = deal_for(self.draw_mode, self.difficulty, &mut self.rng, self.game.seed);
         self.game = Game::new(seed, self.draw_mode);
         self.game_difficulty = level;
@@ -795,28 +898,20 @@ impl SolitaireApp {
         let impact = pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.35 * fy));
         let crack = Crack::new(self.rng.next_u64(), fit_card_width(self.card_w, self.board_area));
 
-        let (tx, rx) = mpsc::channel();
-        let dealt = Board::deal(self.game.seed);
-        let now = self.game.board.clone();
-        let mode = self.game.draw_mode;
-        std::thread::spawn(move || {
-            let at_deal = solver::solve(&dealt, mode, 2_000_000, None).verdict;
-            let at_quit = if now == dealt { at_deal } else { solver::solve(&now, mode, 2_000_000, None).verdict };
-            let _ = tx.send((at_deal, at_quit));
-        });
-        self.rage = Some(Rage { started: Instant::now(), impact, crack, launched: false, rx: Some(rx), verdicts: None });
+        let rx = self.judge_game();
+        self.rage = Some(Rage { started: Instant::now(), impact, crack, launched: false, rx: Some(rx), fate: None });
     }
 
     fn rage_step(&mut self, ctx: &egui::Context) {
         let Some(rage) = &mut self.rage else { return };
         if let Some(rx) = &rage.rx {
             match rx.try_recv() {
-                Ok(v) => {
-                    rage.verdicts = Some(v);
+                Ok(f) => {
+                    rage.fate = Some(f);
                     rage.rx = None;
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    rage.verdicts = Some((Verdict::Unknown, Verdict::Unknown));
+                    rage.fate = Some(Fate::Unknown);
                     rage.rx = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
@@ -862,18 +957,17 @@ impl SolitaireApp {
 
     fn rage_overlay(&mut self, ctx: &egui::Context) {
         let Some(rage) = &self.rage else { return };
-        let message = match rage.verdicts {
-            None => "Checking whether this game could have been won...",
-            Some((_, Verdict::Winnable)) => "Ouch. You could still have won this one.",
-            Some((Verdict::Unwinnable, _)) => "Fair enough. This deal could never have been won.",
-            Some((Verdict::Winnable, Verdict::Unwinnable)) => {
-                "This deal was winnable, but not anymore. You were stuck."
+        let message = match rage.fate {
+            None => "Checking whether this game could have been won...".to_string(),
+            Some(Fate::StillWinnable) => "Ouch. You could still have won this one.".to_string(),
+            Some(Fate::NeverWinnable) => "Fair enough. This deal could never have been won.".to_string(),
+            Some(Fate::BecameUnwinnable { after, exact: true }) => {
+                format!("You were stuck. This deal was winnable until your {} move.", ordinal(after))
             }
-            Some((_, Verdict::Unwinnable)) => "You were stuck: no win was possible from where you quit.",
-            Some((Verdict::Winnable, Verdict::Unknown)) => {
-                "This deal was winnable. Whether you still could have won, the solver couldn't tell in time."
+            Some(Fate::BecameUnwinnable { after, exact: false }) => {
+                format!("You were stuck. This deal was winnable, but lost by your {} move at the latest.", ordinal(after))
             }
-            Some(_) => "The solver couldn't tell whether this game could have been won.",
+            Some(Fate::Unknown) => "The solver couldn't tell whether this game could have been won.".to_string(),
         };
         let stats = format!("Time {}   Moves {}", fmt_time(self.timer.elapsed()), self.game.moves);
         egui::Area::new(egui::Id::unique("rage"))
@@ -994,6 +1088,24 @@ impl SolitaireApp {
                 .clicked()
             {
                 self.rage_quit();
+            }
+            let unlocked = self.stuck_unlocked() && self.rage.is_none() && !self.game.board.is_won();
+            let stuck_tip = if unlocked {
+                "Ask whether this game can still be won".to_string()
+            } else {
+                format!(
+                    "Opens up after {} minutes and {} moves in a game",
+                    STUCK_MIN_TIME.as_secs() / 60,
+                    STUCK_MIN_MOVES
+                )
+            };
+            if ui
+                .add_enabled(unlocked && self.stuck_job.is_none(), egui::Button::new("Am I stuck?"))
+                .on_hover_text(&stuck_tip)
+                .on_disabled_hover_text(&stuck_tip)
+                .clicked()
+            {
+                self.ask_stuck();
             }
             ui.separator();
             ui.label("Draw");
@@ -1150,6 +1262,13 @@ impl SolitaireApp {
         let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
         self.paint(&painter, &ctx, px, pointer);
         self.paint_hint_note(&painter, area);
+        if let Some((text, _)) = &self.notice {
+            let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(16.0), Color32::WHITE);
+            let pos = pos2(area.center().x - galley.size().x / 2.0, area.bottom() - 84.0);
+            let bg = Rect::from_min_size(pos, galley.size()).expand2(vec2(14.0, 8.0));
+            painter.rect_filled(bg, 8.0, Color32::from_black_alpha(190));
+            painter.galley(pos, galley, Color32::WHITE);
+        }
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             painter.rect_filled(area, 0.0, Color32::from_black_alpha(140));
             painter.text(area.center(), Align2::CENTER_CENTER, "Drop a picture to use it as the table", FontId::proportional(24.0), Color32::WHITE);
@@ -1333,6 +1452,7 @@ impl SolitaireApp {
             }
             MenuCommand::Hint => self.request_hint(),
             MenuCommand::RageQuit => self.rage_quit(),
+            MenuCommand::AmIStuck => self.ask_stuck(),
             MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
             MenuCommand::PreviewCelebration => {
@@ -1597,8 +1717,9 @@ impl eframe::App for SolitaireApp {
             }
             let (can_undo, draw) = (self.game.can_undo() && self.rage.is_none(), self.draw_mode);
             let level = self.difficulty;
+            let can_ask = self.stuck_unlocked() && self.rage.is_none() && !self.game.board.is_won() && self.stuck_job.is_none();
             if let Some(menu) = &mut self.menu {
-                menu.sync(can_undo, draw, level);
+                menu.sync(can_undo, can_ask, draw, level);
             }
         }
         if !self.root_made_opaque {
@@ -1611,11 +1732,31 @@ impl eframe::App for SolitaireApp {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Transparent(false));
         }
         self.handle_shortcuts(ctx);
+        if self.demo_abandon && self.board_area.is_positive() && !self.tweens.active() {
+            self.demo_abandon = false;
+            for _ in 0..12 {
+                let action = solver::heuristic_action(&self.game.board);
+                match action {
+                    Some(Action::Move { from, count, to }) => {
+                        self.game.try_move(from, count, to);
+                    }
+                    Some(Action::Draw) => {
+                        self.game.click_stock();
+                    }
+                    None => break,
+                }
+            }
+            self.new_game();
+        }
         if self.demo_rage && self.board_area.is_positive() && !self.tweens.active() {
             self.demo_rage = false;
             self.rage_quit();
         }
         self.rage_step(ctx);
+        self.poll_verdicts(ctx);
+        if self.notice.as_ref().is_some_and(|(_, t)| t.elapsed() > NOTICE_SHOW) {
+            self.notice = None;
+        }
         let dropped: Vec<std::path::PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if let Some(path) = dropped.iter().find(|p| picture::is_supported(p)) {

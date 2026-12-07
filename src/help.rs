@@ -42,10 +42,11 @@ pub enum MenuCommand {
     LevelMedium,
     LevelHard,
     LevelClassic,
+    AmIStuck,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 17] = [
+    const ALL: [MenuCommand; 18] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -63,6 +64,7 @@ impl MenuCommand {
         MenuCommand::LevelMedium,
         MenuCommand::LevelHard,
         MenuCommand::LevelClassic,
+        MenuCommand::AmIStuck,
     ];
 
     /// The difficulty a level command selects.
@@ -96,6 +98,7 @@ impl MenuCommand {
             MenuCommand::LevelMedium => "level_medium",
             MenuCommand::LevelHard => "level_hard",
             MenuCommand::LevelClassic => "level_classic",
+            MenuCommand::AmIStuck => "am_i_stuck",
         }
     }
 
@@ -130,11 +133,12 @@ mod native {
         _menu: Menu,
         rx: mpsc::Receiver<MenuCommand>,
         undo: MenuItem,
+        stuck: MenuItem,
         draw_one: CheckMenuItem,
         draw_three: CheckMenuItem,
         levels: Vec<(Difficulty, CheckMenuItem)>,
         /// Last state pushed to AppKit, so it is only touched on change.
-        shown: Option<(bool, DrawMode, Difficulty)>,
+        shown: Option<(bool, bool, DrawMode, Difficulty)>,
     }
 
     impl NativeMenu {
@@ -161,6 +165,7 @@ mod native {
             )
             .ok()?;
             let undo = item(C::Undo, "Undo", Some("CmdOrCtrl+Z"));
+            let stuck = item(C::AmIStuck, "Am I Stuck?", None);
             let draw_one = check(C::DrawOne, "Draw 1", true);
             let draw_three = check(C::DrawThree, "Draw 3", false);
             let levels: Vec<(Difficulty, CheckMenuItem)> = [C::LevelEasy, C::LevelMedium, C::LevelHard, C::LevelClassic]
@@ -180,6 +185,7 @@ mod native {
                     &sep(),
                     &item(C::Hint, "Hint  (H)", None),
                     &item(C::RageQuit, "Rage Quit", None),
+                    &stuck,
                     &sep(),
                     &draw_one,
                     &draw_three,
@@ -233,7 +239,7 @@ mod native {
                     ctx.request_repaint();
                 }
             })));
-            Some(NativeMenu { _menu: menu, rx, undo, draw_one, draw_three, levels, shown: None })
+            Some(NativeMenu { _menu: menu, rx, undo, stuck, draw_one, draw_three, levels, shown: None })
         }
 
         pub fn poll(&self) -> Option<MenuCommand> {
@@ -241,11 +247,12 @@ mod native {
         }
 
         /// Keeps enabled and checked states in step with the game.
-        pub fn sync(&mut self, can_undo: bool, draw: DrawMode, level: Difficulty) {
-            if self.shown == Some((can_undo, draw, level)) {
+        pub fn sync(&mut self, can_undo: bool, can_ask_stuck: bool, draw: DrawMode, level: Difficulty) {
+            if self.shown == Some((can_undo, can_ask_stuck, draw, level)) {
                 return;
             }
-            self.shown = Some((can_undo, draw, level));
+            self.shown = Some((can_undo, can_ask_stuck, draw, level));
+            self.stuck.set_enabled(can_ask_stuck);
             for (d, item) in &self.levels {
                 item.set_checked(*d == level);
             }

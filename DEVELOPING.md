@@ -37,6 +37,9 @@ player's settings.
 - `win`: a finished board, so auto-complete and the win celebration play
 - `hint`: deal #523323127 with a hint requested at once
 - `rage`: rage quits as soon as the deal has landed
+- `abandon`: plays a few moves, then starts a new game (shows the
+  last-game note)
+- `stuck`: "Am I stuck?" already unlocked
 - `help`, `about`, `settings`, `appearance`: opens that window
 
 ## Settings

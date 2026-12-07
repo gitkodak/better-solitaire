@@ -95,6 +95,21 @@ Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
 The score never goes below zero. Undo restores your score but still counts as a
 move.
 
+## Finding out afterward
+
+When you give up on a game, by starting a new one or with rage quit, the
+game works out what became of it and tells you:
+
+- whether you could still have won,
+- or which of your moves made it unwinnable,
+- or, for Classic deals, whether it could never have been won at all.
+
+## Am I stuck?
+
+After you have played a game for at least 3 minutes and 30 moves, **Am I
+stuck?** becomes available. It tells you whether your game can still be won,
+without giving away how. (Use **Hint** if you want a move.)
+
 ## Rage quit
 
 Had enough? **Rage quit** punches the table: it cracks, and every card goes
@@ -115,8 +130,8 @@ the game was already lost (or never winnable at all).
 On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
-- **Game**: New Game, Undo, Hint, Rage Quit, Draw 1 or Draw 3, and the
-  difficulty level.
+- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Draw 1 or Draw 3,
+  and the difficulty level.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
@@ -161,10 +176,6 @@ always produces the same deal.
 
 ## Coming soon
 
-- **Finding out afterward**: when a game ends, you will learn whether the deal
-  was winnable, and whether your play made it unwinnable along the way.
-- **"Am I stuck?"**: once you have played for a while, you can ask whether
-  your game can still be won.
 - **Personal records**: best time, fewest moves, and highest score, each with
   its own celebration.
 - **More ways to rage quit**: an arm sweeping the table clear, a kick, and

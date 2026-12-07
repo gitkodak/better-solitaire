@@ -331,6 +331,13 @@ impl Game {
         !self.history.is_empty()
     }
 
+    /// Every position along the current line of play, from the deal to now
+    /// (undone moves are not on it). Position `i` is the board after `i`
+    /// actions.
+    pub fn line(&self) -> Vec<Board> {
+        self.history.iter().map(|s| s.board.clone()).chain(std::iter::once(self.board.clone())).collect()
+    }
+
     /// Restores the board and score. Undo still counts as a move, so the
     /// move counter cannot be gamed by undoing.
     pub fn undo(&mut self) -> bool {

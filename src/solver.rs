@@ -838,6 +838,72 @@ pub fn heuristic_action(board: &Board) -> Option<Action> {
     None
 }
 
+/// What became of a game, judged after the fact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// Could still be won from where the player stopped.
+    StillWinnable,
+    /// Was winnable, until action number `after` (1-based along the line of
+    /// play) made it unwinnable. `exact` is false if the solver could not
+    /// settle some positions, making `after` a latest bound.
+    BecameUnwinnable { after: usize, exact: bool },
+    /// The deal could never have been won.
+    NeverWinnable,
+    /// The solver could not tell in time.
+    Unknown,
+}
+
+/// Judges a game from its line of play (see `Game::line`). Winnability can
+/// only be lost, never regained, along one line of play, so a binary search
+/// finds the fatal move with a handful of solves. `dealt_winnable` skips
+/// proving the deal when it is already known (banked deals).
+pub fn fate(line: &[Board], mode: DrawMode, dealt_winnable: bool, budget: u64, cancel: Option<&AtomicBool>) -> Fate {
+    let Some(last) = line.last() else { return Fate::Unknown };
+    match solve(last, mode, budget, cancel).verdict {
+        Verdict::Winnable => return Fate::StillWinnable,
+        Verdict::Unknown => return Fate::Unknown,
+        Verdict::Unwinnable => {}
+    }
+    if line.len() == 1 {
+        return Fate::NeverWinnable;
+    }
+    if !dealt_winnable {
+        match solve(&line[0], mode, budget, cancel).verdict {
+            Verdict::Winnable => {}
+            Verdict::Unwinnable => return Fate::NeverWinnable,
+            Verdict::Unknown => return Fate::Unknown,
+        }
+    }
+    // line[lo] is winnable and line[hi] is not.
+    let (mut lo, mut hi, mut exact) = (0, line.len() - 1, true);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        match solve(&line[mid], mode, budget, cancel).verdict {
+            Verdict::Winnable => lo = mid,
+            Verdict::Unwinnable => hi = mid,
+            Verdict::Unknown => {
+                // Treat it as still winnable: the answer can then only be
+                // late, never early, so "by move N at the latest" holds.
+                exact = false;
+                lo = mid;
+            }
+        }
+    }
+    Fate::BecameUnwinnable { after: hi, exact }
+}
+
+/// "1st", "2nd", "23rd", ...
+pub fn ordinal(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1102,6 +1168,26 @@ mod tests {
             }
         }
         println!("CROSSCHECK {mode:?}: {checked} unwinnable verdicts, none winnable without pruning, {confirmed} independently confirmed");
+    }
+
+
+    #[test]
+    fn fate_finds_the_move_that_lost_the_game() {
+        let mut won = Board::default();
+        for (i, s) in Suit::ALL.iter().enumerate() {
+            won.tableau[i] = (1..=13).rev().map(|r| up(r, *s)).collect();
+        }
+        let lost = deadlock();
+        let line = vec![won.clone(), won.clone(), won.clone(), lost.clone(), lost.clone()];
+        assert_eq!(fate(&line, DrawMode::One, false, 100_000, None), Fate::BecameUnwinnable { after: 3, exact: true });
+        assert_eq!(fate(&line[..3], DrawMode::One, false, 100_000, None), Fate::StillWinnable);
+        assert_eq!(fate(&[lost.clone(), lost], DrawMode::One, false, 100_000, None), Fate::NeverWinnable);
+    }
+
+    #[test]
+    fn ordinals() {
+        let got: Vec<String> = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].iter().map(|&n| ordinal(n)).collect();
+        assert_eq!(got, ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th"]);
     }
 
     /// Stats over many deals: `cargo test --release solver_stats -- --ignored --nocapture`
