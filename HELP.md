@@ -117,12 +117,13 @@ and Help.
 
 ## Appearance
 
-Choose the card faces and the card back:
+Choose the card faces, the card back, and the table:
 
 - **Classic**: the standard look.
 - **Large print**: big corner numbers with the suit beside them, easy to read
   when cards are small or tightly stacked.
 - **Card backs**: six colors and patterns.
+- **Table**: green, blue or red felt, wood, slate, or a casino pattern.
 
 Red suits use a bright red so they stand out clearly from black ones.
 

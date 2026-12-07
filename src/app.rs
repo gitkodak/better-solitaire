@@ -12,6 +12,7 @@ use eframe::egui::{
 
 use crate::anim::{CardKey, Tweens, key};
 use crate::art;
+use crate::backgrounds::{self, Background};
 use crate::cards::{Card, SplitMix64, Suit};
 use crate::celebrate::{BlastSetup, Celebration, Setup, Style};
 use crate::game::{Board, DrawMode, Game, PileId};
@@ -347,6 +348,8 @@ pub struct SolitaireApp {
     show_about: bool,
     show_appearance: bool,
     show_settings: bool,
+    background: Background,
+    bg_textures: HashMap<Background, TextureHandle>,
     deck: art::Deck,
     back: art::Back,
     #[cfg(target_os = "macos")]
@@ -413,6 +416,8 @@ impl SolitaireApp {
             show_about: demo == "about",
             show_appearance: demo == "appearance",
             show_settings: demo == "settings",
+            background: Background::GreenFelt,
+            bg_textures: HashMap::new(),
             deck: art::Deck::Classic,
             back: art::Back::BlueLattice,
             #[cfg(target_os = "macos")]
@@ -1013,6 +1018,7 @@ impl SolitaireApp {
         }
 
         let painter = ui.painter_at(area);
+        self.paint_background(&painter, &ctx, area);
         let px = (self.card_w * ctx.pixels_per_point()).round() as u32;
         self.paint(&painter, &ctx, px, pointer);
         self.paint_hint_note(&painter, area);
@@ -1195,7 +1201,33 @@ impl SolitaireApp {
         }
     }
 
-    /// Pick the card faces, card back (and later the table).
+    /// The repeating tile for a built-in background (made on first use).
+    fn bg_texture(&mut self, ctx: &egui::Context, bg: Background) -> egui::TextureId {
+        let raster = &self.textures.raster;
+        self.bg_textures
+            .entry(bg)
+            .or_insert_with(|| {
+                let image = match bg.tile() {
+                    Some(rgba) => egui::ColorImage::from_rgba_unmultiplied([backgrounds::TILE; 2], &rgba),
+                    None => raster.rasterize(&backgrounds::casino_svg(), backgrounds::TILE as u32),
+                };
+                let options = TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
+                ctx.load_texture(format!("bg-{bg:?}"), image, options)
+            })
+            .id()
+    }
+
+    /// Covers `area` with the table background, one texel per screen pixel.
+    fn paint_background(&mut self, painter: &egui::Painter, ctx: &egui::Context, area: Rect) {
+        let tex = self.bg_texture(ctx, self.background);
+        let tile = backgrounds::TILE as f32 / ctx.pixels_per_point();
+        let uv = Rect::from_min_size(pos2(0.0, 0.0), area.size() / tile);
+        let mut mesh = egui::epaint::Mesh::with_texture(tex);
+        mesh.add_rect_with_uv(area, uv, Color32::WHITE);
+        painter.add(egui::Shape::mesh(mesh));
+    }
+
+    /// Pick the card faces, card back and table.
     fn appearance_ui(&mut self, ui: &mut egui::Ui) {
         const THUMB_W: f32 = 56.0;
         let ctx = ui.ctx().clone();
@@ -1229,6 +1261,25 @@ impl SolitaireApp {
                 });
                 if clicked {
                     self.deck = deck;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Table").strong());
+        ui.horizontal_wrapped(|ui| {
+            for bg in Background::ALL {
+                let id = self.bg_texture(&ctx, bg);
+                let swatch = egui::Image::new((id, vec2(84.0, 56.0)))
+                    .uv(Rect::from_min_max(pos2(0.0, 0.0), pos2(0.6, 0.4)))
+                    .corner_radius(4.0)
+                    .sense(Sense::click());
+                let clicked = pick(ui, self.background == bg, &mut |ui| {
+                    let hit = ui.add(swatch.clone()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                    ui.small(bg.name());
+                    hit
+                });
+                if clicked {
+                    self.background = bg;
                 }
             }
         });

@@ -1,6 +1,7 @@
 mod anim;
 mod app;
 mod art;
+mod backgrounds;
 mod cards;
 mod celebrate;
 mod game;
