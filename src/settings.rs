@@ -47,6 +47,8 @@ pub struct Settings {
     pub card_w: f32,
     pub anim_ms: f32,
     pub celebrate_outside: bool,
+    /// Optional mid-game trash can (off by default).
+    pub midgame_trash: bool,
     pub deck: Deck,
     pub back: Back,
     pub table: Table,
@@ -63,6 +65,7 @@ impl Default for Settings {
             card_w: 100.0,
             anim_ms: 180.0,
             celebrate_outside: true,
+            midgame_trash: false,
             deck: Deck::Classic,
             back: Back::BlueLattice,
             table: Table::Builtin(Background::GreenFelt),
@@ -121,6 +124,7 @@ impl Settings {
              card_width = {}\n\
              animation_ms = {}\n\
              celebrate_outside = {}\n\
+             midgame_trash_can = {}\n\
              deck = {}\n\
              back = {}\n\
              table = {table}\n\
@@ -130,6 +134,7 @@ impl Settings {
             self.card_w,
             self.anim_ms,
             self.celebrate_outside,
+            self.midgame_trash,
             name_of(&DECKS, self.deck),
             name_of(&BACKS, self.back),
             name_of(&MODES, self.picture_mode),
@@ -171,6 +176,11 @@ impl Settings {
                     }
                 }
                 "difficulty" => s.difficulty = parse_name(&DIFFICULTIES, value).unwrap_or(s.difficulty),
+                "midgame_trash_can" => {
+                    if let Ok(v) = value.parse() {
+                        s.midgame_trash = v;
+                    }
+                }
                 "deck" => s.deck = parse_name(&DECKS, value).unwrap_or(s.deck),
                 "back" => s.back = parse_name(&BACKS, value).unwrap_or(s.back),
                 "table" => {
@@ -239,6 +249,7 @@ mod tests {
             card_w: 137.5,
             anim_ms: 0.0,
             celebrate_outside: false,
+            midgame_trash: true,
             deck: Deck::LargePrint,
             back: Back::GoldChecks,
             table: Table::Picture,

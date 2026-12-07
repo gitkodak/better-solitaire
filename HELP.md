@@ -104,6 +104,22 @@ game works out what became of it and tells you:
 - or which of your moves made it unwinnable,
 - or, for Classic deals, whether it could never have been won at all.
 
+## The trash can
+
+Every so often, an Easy, Medium, or Hard game starts with a surprise: the
+deal could never have been won, and the game knows it, so every card goes
+straight into a trash can. Click **Deal me a real one** for a proper game,
+or tip the can upside down and shake the cards back out (click **Shake them
+back out**, or click the can) if you want to try the impossible.
+
+In Settings you can also turn on the **mid-game trash can** (it is off to
+start with). Then, now and then, when your moves have made an Easy, Medium,
+or Hard game impossible to win, the cards get thrown out the same way. Shake
+them back out to put every card back where it was, and undo your way out.
+
+Classic games never use the trash can: an unwinnable deal is part of the
+risk.
+
 ## Am I stuck?
 
 After you have played a game for at least 3 minutes and 30 moves, **Am I

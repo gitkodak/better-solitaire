@@ -24,7 +24,8 @@ Developer tools are hidden from players. Turn them on with either:
 
 Dev mode adds:
 
-- a **Developer** menu on macOS with **Preview Win Celebration**
+- a **Developer** menu on macOS with **Preview Win Celebration** and
+  **Preview Trash Can**
 - a **Preview win celebration (dev)** button in Settings (and in the Options
   menu on Windows and Linux)
 
@@ -40,6 +41,7 @@ player's settings.
 - `abandon`: plays a few moves, then starts a new game (shows the
   last-game note)
 - `stuck`: "Am I stuck?" already unlocked
+- `trash`: the first deal is binned as a surprise (trash can)
 - `help`, `about`, `settings`, `appearance`: opens that window
 
 ## Settings
@@ -75,6 +77,10 @@ These are ignored tests, run explicitly:
   regenerates data/deals.txt (400 deals per level and draw mode; about a
   minute on a multi-core machine). Deal numbers never change meaning, so an
   existing bank stays valid unless the grading itself changes.
+
+`cargo test --release generate_unwinnable_pool -- --ignored --nocapture`
+regenerates data/unwinnable.txt: 100 deals per draw mode proven unwinnable
+by the normal solver and confirmed by the search without unproven pruning.
 
 ## Art review sheets
 

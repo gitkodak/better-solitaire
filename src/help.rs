@@ -43,10 +43,11 @@ pub enum MenuCommand {
     LevelHard,
     LevelClassic,
     AmIStuck,
+    PreviewTrash,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 18] = [
+    const ALL: [MenuCommand; 19] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -65,6 +66,7 @@ impl MenuCommand {
         MenuCommand::LevelHard,
         MenuCommand::LevelClassic,
         MenuCommand::AmIStuck,
+        MenuCommand::PreviewTrash,
     ];
 
     /// The difficulty a level command selects.
@@ -99,6 +101,7 @@ impl MenuCommand {
             MenuCommand::LevelHard => "level_hard",
             MenuCommand::LevelClassic => "level_classic",
             MenuCommand::AmIStuck => "am_i_stuck",
+            MenuCommand::PreviewTrash => "preview_trash",
         }
     }
 
@@ -220,7 +223,10 @@ mod native {
                 let developer = Submenu::with_items(
                     "Developer",
                     true,
-                    &[&item(C::PreviewCelebration, "Preview Win Celebration", None)],
+                    &[
+                        &item(C::PreviewCelebration, "Preview Win Celebration", None),
+                        &item(C::PreviewTrash, "Preview Trash Can", None),
+                    ],
                 )
                 .ok()?;
                 // Just before Window and Help, where macOS expects them.

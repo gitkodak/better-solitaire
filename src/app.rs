@@ -20,6 +20,7 @@ use crate::celebrate::{BlastSetup, Celebration, Setup, Style};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::help::{self, MenuCommand};
 use crate::rage::Crack;
+use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
 use crate::picture;
 use crate::scoring;
@@ -44,6 +45,22 @@ const RAGE_RED: Color32 = Color32::from_rgb(230, 80, 70);
 const STUCK_MIN_TIME: Duration = Duration::from_secs(180);
 const STUCK_MIN_MOVES: u32 = 30;
 const NOTICE_SHOW: Duration = Duration::from_secs(10);
+/// Chance (per thousand new Easy/Medium/Hard games) of a surprise
+/// unwinnable deal that goes straight in the trash can.
+const SURPRISE_PER_MILLE: u64 = 30;
+/// Chance (percent) the optional mid-game trash can fires when a game
+/// becomes unwinnable. Rolled once per game.
+const MIDGAME_TRASH_PERCENT: u64 = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrashReason {
+    /// A surprise unwinnable deal, binned at the start.
+    Surprise,
+    /// The player's moves made the game unwinnable (optional).
+    Lost,
+    /// Developer preview.
+    Preview,
+}
 
 const ALL_PILES: [PileId; 13] = [
     PileId::Stock,
@@ -380,6 +397,16 @@ pub struct SolitaireApp {
     /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
     demo_hint: bool,
     rage: Option<Rage>,
+    trash: Option<(TrashCan, TrashReason)>,
+    /// This deal is a surprise unwinnable one; bin it once it has landed.
+    game_surprise: bool,
+    surprise_pending: bool,
+    /// The next deal must be a real one ("Deal me a real one").
+    force_real: bool,
+    /// Optional mid-game trash can, and its per-game state.
+    midgame_trash: bool,
+    midgame_rolled: bool,
+    midgame_job: Option<(mpsc::Receiver<Verdict>, Board)>,
     /// A short message over the bottom of the table, and when it appeared.
     notice: Option<(String, Instant)>,
     /// Background verdict on the game just abandoned (for the notice).
@@ -491,6 +518,13 @@ impl SolitaireApp {
             line: None,
             demo_hint: demo == "hint",
             rage: None,
+            trash: None,
+            game_surprise: false,
+            surprise_pending: demo == "trash",
+            force_real: false,
+            midgame_trash: saved.midgame_trash,
+            midgame_rolled: false,
+            midgame_job: None,
             notice: None,
             last_game: None,
             stuck_job: None,
@@ -527,6 +561,7 @@ impl SolitaireApp {
             deck: self.deck,
             back: self.back,
             table: self.table,
+            midgame_trash: self.midgame_trash,
             picture: self.picture.clone(),
             picture_mode: self.picture_mode,
         }
@@ -574,7 +609,8 @@ impl SolitaireApp {
         let line = self.game.line();
         let mode = self.game.draw_mode;
         // Banked deals are already proven winnable.
-        let dealt_winnable = self.game_difficulty != Difficulty::Classic && line[0] == Board::deal(self.game.seed);
+        let dealt_winnable =
+            self.game_difficulty != Difficulty::Classic && !self.game_surprise && line[0] == Board::deal(self.game.seed);
         std::thread::spawn(move || {
             let _ = tx.send(solver::fate(&line, mode, dealt_winnable, 2_000_000, None));
         });
@@ -649,9 +685,21 @@ impl SolitaireApp {
         if !abandoned {
             self.notice = None;
         }
-        let (seed, level) = deal_for(self.draw_mode, self.difficulty, &mut self.rng, self.game.seed);
+        let (mut seed, level) = deal_for(self.draw_mode, self.difficulty, &mut self.rng, self.game.seed);
+        let roll_surprise = !std::mem::take(&mut self.force_real)
+            && level != Difficulty::Classic
+            && self.rng.below(1000) < SURPRISE_PER_MILLE;
+        let surprise = roll_surprise.then(|| deal_bank::pick_unwinnable(self.draw_mode, &mut self.rng)).flatten();
+        if let Some(s) = surprise {
+            seed = s;
+        }
+        self.game_surprise = surprise.is_some();
+        self.surprise_pending = surprise.is_some();
         self.game = Game::new(seed, self.draw_mode);
         self.game_difficulty = level;
+        self.trash = None;
+        self.midgame_rolled = false;
+        self.midgame_job = None;
         self.timer = Timer::default();
         self.drag = None;
         self.tweens.clear();
@@ -672,7 +720,7 @@ impl SolitaireApp {
     }
 
     fn request_hint(&mut self) {
-        if self.game.board.is_won() || self.hint_job.is_some() || self.rage.is_some() {
+        if self.game.board.is_won() || self.hint_job.is_some() || self.rage.is_some() || self.trash.is_some() {
             return;
         }
         // Follow the remembered line, except where it says to draw: a fresh
@@ -788,8 +836,130 @@ impl SolitaireApp {
             if self.game.board.is_won() {
                 self.timer.stop();
             }
+            self.start_midgame_check();
         }
         changed
+    }
+
+    /// Optional mid-game trash can: after a move, check in the background
+    /// whether the game can still be won (Easy, Medium and Hard only).
+    fn start_midgame_check(&mut self) {
+        if !self.midgame_trash
+            || self.midgame_rolled
+            || self.game_surprise
+            || self.game_difficulty == Difficulty::Classic
+            || self.game.board.is_won()
+        {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let (board, mode) = (self.game.board.clone(), self.game.draw_mode);
+        let b = board.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(solver::solve(&b, mode, 500_000, None).verdict);
+        });
+        // Only the latest position matters; older checks are dropped.
+        self.midgame_job = Some((rx, board));
+    }
+
+    fn poll_midgame(&mut self) {
+        let Some((rx, board)) = &self.midgame_job else { return };
+        let verdict = match rx.try_recv() {
+            Ok(v) => v,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Verdict::Unknown,
+        };
+        // An undo can make a lost game winnable again: only act on a
+        // verdict for the position still on the table.
+        let current = *board == self.game.board;
+        self.midgame_job = None;
+        if verdict == Verdict::Unwinnable && current && self.trash.is_none() && self.rage.is_none() {
+            self.midgame_rolled = true;
+            if self.rng.below(100) < MIDGAME_TRASH_PERCENT {
+                self.start_trash(TrashReason::Lost);
+            }
+        }
+    }
+
+    /// Every card on the table goes in the can.
+    fn start_trash(&mut self, reason: TrashReason) {
+        if self.trash.is_some() || self.rage.is_some() || self.board_area.is_negative() {
+            return;
+        }
+        self.clear_hint();
+        self.drag = None;
+        self.tweens.clear();
+        let layout = self.layout();
+        let rects = self.card_rects(&layout);
+        let board = &self.game.board;
+        let cards = ALL_PILES
+            .iter()
+            .flat_map(|&p| board.pile(p).iter())
+            .map(|c| (key(*c), c.face_up, rects[&key(*c)]))
+            .collect();
+        self.trash = Some((TrashCan::new(cards, self.board_area, layout.w), reason));
+    }
+
+    fn trash_step(&mut self, ctx: &egui::Context) {
+        if self.surprise_pending && self.board_area.is_positive() && !self.tweens.active() && self.trash.is_none() {
+            self.surprise_pending = false;
+            self.start_trash(TrashReason::Surprise);
+        }
+        self.poll_midgame();
+        if let Some((can, _)) = &mut self.trash {
+            can.step();
+            if can.phase() == TrashPhase::Done {
+                self.trash = None;
+            } else if can.phase() != TrashPhase::Full {
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn trash_overlay(&mut self, ctx: &egui::Context) {
+        let Some((can, reason)) = &mut self.trash else { return };
+        if can.phase() != TrashPhase::Full {
+            return;
+        }
+        let reason = *reason;
+        let (title, body) = match reason {
+            TrashReason::Surprise => ("Plot twist!", "This deal could never have been won, so it went straight in the trash."),
+            TrashReason::Lost => ("Into the trash", "Your moves made this game impossible to win."),
+            TrashReason::Preview => ("Trash can", "Developer preview."),
+        };
+        let mut shake = false;
+        let mut deal = false;
+        egui::Area::new(egui::Id::unique("trash"))
+            .anchor(Align2::CENTER_TOP, vec2(0.0, 140.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(20.0).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.heading(title);
+                        ui.label(body);
+                        ui.add_space(6.0);
+                        let deal_text = if reason == TrashReason::Surprise { "Deal me a real one" } else { "New game" };
+                        if ui.button(deal_text).clicked() {
+                            deal = true;
+                        }
+                        if ui.button("Shake them back out").clicked() {
+                            shake = true;
+                        }
+                        ui.weak(if reason == TrashReason::Lost {
+                            "Shaking them out puts every card back, so you can undo your way out."
+                        } else {
+                            "Or click the trash can."
+                        });
+                    });
+                });
+            });
+        if deal {
+            self.force_real = reason == TrashReason::Surprise;
+            self.new_game();
+        } else if shake {
+            if let Some((can, _)) = &mut self.trash {
+                can.shake();
+            }
+        }
     }
 
     fn animate_from(&mut self, before: &HashMap<CardKey, Rect>) {
@@ -823,6 +993,9 @@ impl SolitaireApp {
     }
 
     fn undo(&mut self) {
+        if self.trash.is_some() {
+            return;
+        }
         self.perform(&[], |g| g.undo());
     }
 
@@ -885,7 +1058,7 @@ impl SolitaireApp {
     /// Punch the table: crack, shake, and (a moment later) every card flies
     /// off. Meanwhile the solver works out whether the game could be won.
     fn rage_quit(&mut self) {
-        if self.rage.is_some() || self.game.board.is_won() {
+        if self.rage.is_some() || self.trash.is_some() || self.game.board.is_won() {
             return;
         }
         self.clear_hint();
@@ -1070,10 +1243,11 @@ impl SolitaireApp {
             if ui.button("New game").clicked() {
                 self.new_game();
             }
-            if ui.add_enabled(self.game.can_undo() && self.rage.is_none(), egui::Button::new("Undo")).clicked() {
+            if ui.add_enabled(self.game.can_undo() && self.rage.is_none() && self.trash.is_none(), egui::Button::new("Undo")).clicked() {
                 self.undo();
             }
-            let can_hint = !self.game.board.is_won() && self.hint_job.is_none() && self.rage.is_none();
+            let busy = self.rage.is_some() || self.trash.is_some();
+            let can_hint = !self.game.board.is_won() && self.hint_job.is_none() && !busy;
             if ui
                 .add_enabled(can_hint, egui::Button::new("Hint"))
                 .on_hover_text("Suggest a move (H)")
@@ -1081,7 +1255,7 @@ impl SolitaireApp {
             {
                 self.request_hint();
             }
-            let can_rage = self.rage.is_none() && !self.game.board.is_won();
+            let can_rage = !busy && !self.game.board.is_won();
             if ui
                 .add_enabled(can_rage, egui::Button::new(egui::RichText::new("Rage quit").color(RAGE_RED)))
                 .on_hover_text("Give up, loudly")
@@ -1089,7 +1263,7 @@ impl SolitaireApp {
             {
                 self.rage_quit();
             }
-            let unlocked = self.stuck_unlocked() && self.rage.is_none() && !self.game.board.is_won();
+            let unlocked = self.stuck_unlocked() && !busy && !self.game.board.is_won();
             let stuck_tip = if unlocked {
                 "Ask whether this game can still be won".to_string()
             } else {
@@ -1239,6 +1413,10 @@ impl SolitaireApp {
             if response.clicked() || response.drag_started() {
                 self.celebration = None;
             }
+        } else if let Some((can, _)) = &mut self.trash {
+            if response.clicked() && response.interact_pointer_pos().is_some_and(|p| can.hit(p)) {
+                can.shake();
+            }
         } else if self.rage.is_none() {
             let layout = self.layout();
             if response.drag_started() {
@@ -1309,6 +1487,13 @@ impl SolitaireApp {
             }
         }
 
+        if let Some((can, _)) = &self.trash {
+            let textures = &mut self.textures;
+            can.paint(painter, &mut |k, up| {
+                textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
+            });
+            return;
+        }
         if let Some(rage) = &self.rage {
             let grow = rage.started.elapsed().as_secs_f32() / RAGE_CRACK_GROW.as_secs_f32();
             rage.crack.paint(painter, rage.impact + shake, grow);
@@ -1413,6 +1598,8 @@ impl SolitaireApp {
         ui.weak("Lower is faster. 0 turns animation off.");
         ui.separator();
         ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
+        ui.checkbox(&mut self.midgame_trash, "Mid-game trash can")
+            .on_hover_text("Easy, Medium and Hard: when your moves make the game unwinnable, now and then the cards get thrown in the trash. You can always shake them back out.");
         if self.dev && ui.button("Preview win celebration (dev)").clicked() {
             let ctx = ui.ctx().clone();
             self.preview_celebration(&ctx);
@@ -1458,6 +1645,11 @@ impl SolitaireApp {
             MenuCommand::PreviewCelebration => {
                 if self.dev {
                     self.preview_celebration(ctx);
+                }
+            }
+            MenuCommand::PreviewTrash => {
+                if self.dev {
+                    self.start_trash(TrashReason::Preview);
                 }
             }
             MenuCommand::BiggerCards => self.card_w = (self.card_w + 10.0).min(MAX_CARD_W),
@@ -1753,6 +1945,7 @@ impl eframe::App for SolitaireApp {
             self.rage_quit();
         }
         self.rage_step(ctx);
+        self.trash_step(ctx);
         self.poll_verdicts(ctx);
         if self.notice.as_ref().is_some_and(|(_, t)| t.elapsed() > NOTICE_SHOW) {
             self.notice = None;
@@ -1812,6 +2005,7 @@ impl eframe::App for SolitaireApp {
         if self.rage.as_ref().is_some_and(|r| r.launched) && self.celebration.is_none() {
             self.rage_overlay(&ctx);
         }
+        self.trash_overlay(&ctx);
         egui::Window::new("Better Solitaire Help")
             .open(&mut self.show_help)
             .default_size([600.0, 640.0])

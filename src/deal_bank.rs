@@ -10,6 +10,9 @@ use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
 
 const BANK_TEXT: &str = include_str!("../data/deals.txt");
+/// Deals proven unwinnable twice (with and without the solver's unproven
+/// pruning), for the trash-can surprise: `<draw 1|3> <deal number>`.
+const UNWINNABLE_TEXT: &str = include_str!("../data/unwinnable.txt");
 
 type Bank = HashMap<(DrawMode, Difficulty), Vec<u64>>;
 
@@ -42,6 +45,31 @@ fn parse(text: &str) -> Bank {
 fn bank() -> &'static Bank {
     static BANK: OnceLock<Bank> = OnceLock::new();
     BANK.get_or_init(|| parse(BANK_TEXT))
+}
+
+fn unwinnable_pool() -> &'static HashMap<DrawMode, Vec<u64>> {
+    static POOL: OnceLock<HashMap<DrawMode, Vec<u64>>> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let mut pool: HashMap<DrawMode, Vec<u64>> = HashMap::new();
+        for line in UNWINNABLE_TEXT.lines().filter(|l| !l.trim_start().starts_with('#')) {
+            let mut parts = line.split_whitespace();
+            let mode = match parts.next() {
+                Some("1") => DrawMode::One,
+                Some("3") => DrawMode::Three,
+                _ => continue,
+            };
+            if let Some(seed) = parts.next().and_then(|s| s.parse().ok()) {
+                pool.entry(mode).or_default().push(seed);
+            }
+        }
+        pool
+    })
+}
+
+/// A deal that can never be won, for the trash-can surprise.
+pub fn pick_unwinnable(mode: DrawMode, rng: &mut SplitMix64) -> Option<u64> {
+    let pool = unwinnable_pool().get(&mode)?;
+    (!pool.is_empty()).then(|| pool[rng.below(pool.len() as u64) as usize])
 }
 
 pub fn deals(mode: DrawMode, level: Difficulty) -> &'static [u64] {
@@ -113,5 +141,63 @@ mod tests {
             assert_ne!(pick(DrawMode::One, Difficulty::Easy, &mut rng, d[0]), Some(d[0]));
         }
         assert_eq!(pick(DrawMode::One, Difficulty::Classic, &mut rng, 0), None);
+    }
+
+    /// Unwinnable pool for every mode, with a spot-check that a sample
+    /// really is unwinnable.
+    #[test]
+    fn unwinnable_pool_is_unwinnable() {
+        for mode in [DrawMode::One, DrawMode::Three] {
+            let pool = unwinnable_pool().get(&mode).expect("pool for every draw mode");
+            assert!(pool.len() >= 50, "{mode:?}: only {}", pool.len());
+            let r = solve(&Board::deal(pool[0]), mode, 2_000_000, None);
+            assert_eq!(r.verdict, Verdict::Unwinnable, "{mode:?} deal {}", pool[0]);
+        }
+    }
+
+    /// Builds data/unwinnable.txt: `cargo test --release generate_unwinnable_pool -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn generate_unwinnable_pool() {
+        use crate::solver::solve_with;
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        const PER_MODE: usize = 100;
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let mut lines = vec!["# Deals proven unwinnable with and without unproven pruning: <draw 1|3> <deal number>".to_string()];
+        for mode in [DrawMode::One, DrawMode::Three] {
+            let found = Mutex::new(Vec::new());
+            let next = AtomicU64::new(0);
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|| loop {
+                        if found.lock().unwrap().len() >= PER_MODE {
+                            return;
+                        }
+                        let n = next.fetch_add(1, Ordering::Relaxed);
+                        let seed = 1 + SplitMix64::new(0x7A54_0000 + n).below(999_999_999);
+                        let board = Board::deal(seed);
+                        if solve(&board, mode, 4_000_000, None).verdict != Verdict::Unwinnable {
+                            continue;
+                        }
+                        // Confirm without the pruning that is not formally proven.
+                        if solve_with(&board, mode, 20_000_000, None, false).verdict == Verdict::Unwinnable {
+                            let mut f = found.lock().unwrap();
+                            if f.len() < PER_MODE {
+                                f.push(seed);
+                            }
+                        }
+                    });
+                }
+            });
+            let mut seeds = found.into_inner().unwrap();
+            seeds.sort_unstable();
+            let draw = if mode == DrawMode::One { 1 } else { 3 };
+            lines.extend(seeds.iter().map(|s| format!("{draw} {s}")));
+            println!("{mode:?}: checked {} deals", next.load(Ordering::Relaxed));
+        }
+        let out = concat!(env!("CARGO_MANIFEST_DIR"), "/data/unwinnable.txt");
+        std::fs::write(out, lines.join("\n") + "\n").unwrap();
+        println!("wrote {out}");
     }
 }

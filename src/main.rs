@@ -12,6 +12,7 @@ mod picture;
 mod rage;
 mod render;
 mod scoring;
+mod trash;
 mod settings;
 mod solver;
 

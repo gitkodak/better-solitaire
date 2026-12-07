@@ -32,6 +32,12 @@
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
+- **Winnability features**: after-the-fact verdict on abandon and rage quit
+  (which move lost it, by binary search along the line of play); "Am I
+  stuck?" unlocking after 3 minutes and 30 moves; the trash can (3% surprise
+  unwinnable deals on Easy/Medium/Hard from a pool proven unwinnable twice,
+  an optional mid-game version that fires 20% of the time, and shaking the
+  can upside down to put every card back)
 - **Difficulty levels**: Easy, Medium, Hard (all proven winnable) and Classic
   (random shuffle). Graded by a simple hidden-information player's average
   progress over 20 games, with per-draw-mode cut-offs set from measured
@@ -45,25 +51,6 @@
 
 ## Planned
 
-- **Winnability, as decided 2026-12-07** (see HELP.md for the player-facing
-  version once built):
-  - No always-on "still winnable?" indicator; it would spoil the game.
-  - **After the fact, always**: when a game ends (win, give up, rage quit),
-    tell the player whether the deal was winnable, and if they lost it, that
-    it became unwinnable (ideally at which move).
-  - **The trash can (Easy, Medium, Hard only), revised 2026-12-07**: a small
-    percentage of games on these levels are deliberately dealt unwinnable as
-    a surprise. At the start of such a game, make a big deal of it: all the
-    cards get thrown into a trash can and the game announces this one was
-    unwinnable. Never in Dangerous (where unwinnable deals happen naturally).
-  - **Mid-game trash can (option, off by default)**: when the player's moves
-    have made the game unwinnable, a small percentage of the time throw the
-    cards in the trash can the same way.
-  - **Undoing the trash can**: the player can tip the trash can upside down
-    and shake it, and all the cards fly back to where they were.
-  - **"Am I stuck?"**: an on-demand check that only becomes available after
-    both a minimum time and a minimum number of moves in the current game
-    (thresholds to tune), so it can't be used as a crutch from the start.
 - **Score tracking / records**: per draw mode (and later per difficulty),
   keep personal bests such as best time, fewest moves, and highest score,
   plus games played, games won and win streaks. Beating a record gets its
