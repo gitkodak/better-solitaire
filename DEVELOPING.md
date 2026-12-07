@@ -42,7 +42,7 @@ player's settings.
   last-game note)
 - `stuck`: "Am I stuck?" already unlocked
 - `trash`: the first deal is binned as a surprise (trash can)
-- `help`, `about`, `settings`, `appearance`: opens that window
+- `help`, `about`, `settings`, `appearance`, `records`: opens that window
 
 ## Settings
 
@@ -52,8 +52,12 @@ Settings are stored as `settings.txt` (plain `key = value` lines) in:
 - Windows: `%APPDATA%\Better Solitaire`
 - Linux: `$XDG_CONFIG_HOME/better-solitaire` (default `~/.config/...`)
 
+Records live next to them in `records.txt`.
+
 `BETTER_SOLITAIRE_CONFIG_DIR` points the game at another folder, which is
-how to test settings without touching your own.
+how to test settings and records without touching your own. Demo runs use
+no folder at all unless one is given this way (so `BETTER_SOLITAIRE_DEMO=win`
+with a prepared folder shows record ribbons).
 
 ## Solver tools
 

@@ -10,6 +10,7 @@ mod game;
 mod help;
 mod picture;
 mod rage;
+mod records;
 mod render;
 mod scoring;
 mod trash;

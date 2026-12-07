@@ -44,10 +44,11 @@ pub enum MenuCommand {
     LevelClassic,
     AmIStuck,
     PreviewTrash,
+    Records,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 19] = [
+    const ALL: [MenuCommand; 20] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -67,6 +68,7 @@ impl MenuCommand {
         MenuCommand::LevelClassic,
         MenuCommand::AmIStuck,
         MenuCommand::PreviewTrash,
+        MenuCommand::Records,
     ];
 
     /// The difficulty a level command selects.
@@ -102,6 +104,7 @@ impl MenuCommand {
             MenuCommand::LevelClassic => "level_classic",
             MenuCommand::AmIStuck => "am_i_stuck",
             MenuCommand::PreviewTrash => "preview_trash",
+            MenuCommand::Records => "records",
         }
     }
 
@@ -189,6 +192,8 @@ mod native {
                     &item(C::Hint, "Hint  (H)", None),
                     &item(C::RageQuit, "Rage Quit", None),
                     &stuck,
+                    &sep(),
+                    &item(C::Records, "Records...", None),
                     &sep(),
                     &draw_one,
                     &draw_three,

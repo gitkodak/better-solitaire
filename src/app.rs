@@ -20,6 +20,7 @@ use crate::celebrate::{BlastSetup, Celebration, Setup, Style};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::help::{self, MenuCommand};
 use crate::rage::Crack;
+use crate::records::{self, NewRecord, Records};
 use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
 use crate::picture;
@@ -397,6 +398,14 @@ pub struct SolitaireApp {
     /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
     demo_hint: bool,
     rage: Option<Rage>,
+    records: Records,
+    /// Records the last win set (celebrated in the win box), and when that
+    /// box first appeared.
+    win_records: Vec<NewRecord>,
+    win_shown: Option<Instant>,
+    show_records: bool,
+    records_tab: DrawMode,
+    confirm_reset: bool,
     trash: Option<(TrashCan, TrashReason)>,
     /// This deal is a surprise unwinnable one; bin it once it has landed.
     game_surprise: bool,
@@ -450,6 +459,68 @@ fn fmt_time(d: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Record ribbons in the win box: when the first appears, and the gap
+/// between them.
+const RIBBON_DELAY: f32 = 0.35;
+const RIBBON_STAGGER: f32 = 0.45;
+const RIBBON_GOLD: Color32 = Color32::from_rgb(232, 190, 64);
+
+fn ribbon_text(r: NewRecord, level: &str, mode: &str) -> (String, String) {
+    let t = |s: u64| fmt_time(Duration::from_secs(s));
+    match r {
+        NewRecord::FirstWin => ("First win!".into(), format!("Your first {level} win at {mode}")),
+        NewRecord::BestTime { secs, was } => ("New best time!".into(), format!("{} (was {})", t(secs), t(was))),
+        NewRecord::FewestMoves { moves, was } => ("Fewest moves!".into(), format!("{moves} (was {was})")),
+        NewRecord::HighScore { score, was } => ("New high score!".into(), format!("{score} (was {was})")),
+        NewRecord::BestStreak { streak } => ("Best streak!".into(), format!("{streak} wins in a row")),
+    }
+}
+
+/// A gold ribbon that slides in, bursts a few sparks, then gently pulses.
+/// `t` is seconds since it should start appearing (negative: not yet).
+fn paint_ribbon(ui: &mut egui::Ui, title: &str, detail: &str, t: f32) {
+    let size = vec2(330.0, 40.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    if t <= 0.0 {
+        return;
+    }
+    let slide = 1.0 - (1.0 - (t / 0.35).min(1.0)).powi(3);
+    let pulse = 1.0 + 0.04 * (t * 5.0).sin() * (-(t - 0.35).max(0.0) * 0.8).exp();
+    let r = Rect::from_center_size(rect.center() + vec2((1.0 - slide) * 180.0, 0.0), size * pulse);
+    let alpha = slide;
+    let painter = ui.painter();
+    let notch = 12.0;
+    let shape = vec![
+        r.left_top(),
+        r.right_top(),
+        pos2(r.right() - notch, r.center().y),
+        r.right_bottom(),
+        r.left_bottom(),
+        pos2(r.left() + notch, r.center().y),
+    ];
+    // Concave outline: draw as two convex halves plus a border line.
+    let gold = RIBBON_GOLD.gamma_multiply(alpha);
+    painter.add(egui::Shape::convex_polygon(vec![shape[0], shape[1], shape[2], shape[5]], gold, Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon(vec![shape[5], shape[2], shape[3], shape[4]], gold, Stroke::NONE));
+    let mut outline = shape.clone();
+    outline.push(shape[0]);
+    painter.add(egui::Shape::line(outline, Stroke::new(1.5, Color32::from_rgb(150, 110, 20).gamma_multiply(alpha))));
+    let ink = Color32::from_rgb(40, 28, 6).gamma_multiply(alpha);
+    painter.text(pos2(r.left() + notch + 10.0, r.center().y), Align2::LEFT_CENTER, title, FontId::proportional(17.0), ink);
+    painter.text(pos2(r.right() - notch - 8.0, r.center().y), Align2::RIGHT_CENTER, detail, FontId::proportional(13.0), ink);
+    // Sparks from the left end as it lands.
+    let spark_t = t - 0.3;
+    if (0.0..0.7).contains(&spark_t) {
+        let fade = 1.0 - spark_t / 0.7;
+        for k in 0..10 {
+            let a = k as f32 / 10.0 * std::f32::consts::TAU;
+            let d = 8.0 + spark_t * 90.0;
+            let p = pos2(r.left() + 6.0, r.center().y) + vec2(a.cos(), a.sin()) * d;
+            painter.circle_filled(p, 2.5 * fade + 0.5, Color32::from_rgb(255, 230, 120).gamma_multiply(fade));
+        }
+    }
+}
+
 /// A deal number for the chosen level: from the graded bank for Easy,
 /// Medium and Hard, a random shuffle for Classic (or if the bank is empty).
 fn deal_for(mode: DrawMode, level: Difficulty, rng: &mut SplitMix64, last: u64) -> (u64, Difficulty) {
@@ -474,7 +545,11 @@ impl SolitaireApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
         let dev = help::dev_mode();
-        let settings_dir = if demo.is_empty() { settings::config_dir() } else { None };
+        // Demo runs leave the real settings and records alone, unless a
+        // folder is given explicitly with BETTER_SOLITAIRE_CONFIG_DIR.
+        let explicit_dir = std::env::var_os("BETTER_SOLITAIRE_CONFIG_DIR").is_some();
+        let settings_dir = if demo.is_empty() || explicit_dir { settings::config_dir() } else { None };
+        let records = settings_dir.as_deref().map(records::load).unwrap_or_default();
         let saved = settings_dir.as_deref().map(settings::load).unwrap_or_default();
         let draw_mode = saved.draw_mode;
         let difficulty = saved.difficulty;
@@ -518,6 +593,12 @@ impl SolitaireApp {
             line: None,
             demo_hint: demo == "hint",
             rage: None,
+            records,
+            win_records: Vec::new(),
+            win_shown: None,
+            show_records: demo == "records",
+            records_tab: draw_mode,
+            confirm_reset: false,
             trash: None,
             game_surprise: false,
             surprise_pending: demo == "trash",
@@ -677,9 +758,41 @@ impl SolitaireApp {
         }
     }
 
+    fn save_records(&self) {
+        if let Some(dir) = &self.settings_dir {
+            if let Err(e) = records::save(dir, &self.records) {
+                eprintln!("could not save records to {}: {e}", dir.display());
+            }
+        }
+    }
+
+    /// A game given up on counts against the streak (surprise deals, which
+    /// can't be won, don't count at all).
+    fn record_loss(&mut self) {
+        if self.game.moves > 0 && !self.game_surprise && !self.game.board.is_won() {
+            self.records.record_loss(self.game.draw_mode, self.game_difficulty);
+            self.save_records();
+        }
+    }
+
+    fn record_win(&mut self) {
+        if self.game_surprise {
+            return;
+        }
+        let secs = self.timer.elapsed().as_secs();
+        let score = scoring::display_score(self.game.score, secs, true);
+        self.win_records = self.records.record_win(self.game.draw_mode, self.game_difficulty, secs, self.game.moves, score);
+        self.save_records();
+    }
+
     fn new_game(&mut self) {
         // Abandoning a game in progress: say afterwards whether it was lost.
         let abandoned = self.game.moves > 0 && !self.game.board.is_won() && self.rage.is_none();
+        if abandoned {
+            self.record_loss();
+        }
+        self.win_records.clear();
+        self.win_shown = None;
         self.last_game = abandoned.then(|| self.judge_game());
         self.stuck_job = None;
         if !abandoned {
@@ -993,7 +1106,8 @@ impl SolitaireApp {
     }
 
     fn undo(&mut self) {
-        if self.trash.is_some() {
+        // A won game is over (and already in the records).
+        if self.trash.is_some() || self.game.board.is_won() {
             return;
         }
         self.perform(&[], |g| g.undo());
@@ -1071,6 +1185,7 @@ impl SolitaireApp {
         let impact = pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.35 * fy));
         let crack = Crack::new(self.rng.next_u64(), fit_card_width(self.card_w, self.board_area));
 
+        self.record_loss();
         let rx = self.judge_game();
         self.rage = Some(Rage { started: Instant::now(), impact, crack, launched: false, rx: Some(rx), fate: None });
     }
@@ -1243,10 +1358,11 @@ impl SolitaireApp {
             if ui.button("New game").clicked() {
                 self.new_game();
             }
-            if ui.add_enabled(self.game.can_undo() && self.rage.is_none() && self.trash.is_none(), egui::Button::new("Undo")).clicked() {
+            let busy = self.rage.is_some() || self.trash.is_some();
+            let can_undo = self.game.can_undo() && !busy && !self.game.board.is_won();
+            if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
                 self.undo();
             }
-            let busy = self.rage.is_some() || self.trash.is_some();
             let can_hint = !self.game.board.is_won() && self.hint_job.is_none() && !busy;
             if ui
                 .add_enabled(can_hint, egui::Button::new("Hint"))
@@ -1307,8 +1423,9 @@ impl SolitaireApp {
                 ui.weak("(next game)");
             }
             ui.separator();
-            ui.label("Card size");
-            ui.add(egui::Slider::new(&mut self.card_w, MIN_CARD_W..=MAX_CARD_W).show_value(false));
+            ui.spacing_mut().slider_width = 90.0;
+            ui.add(egui::Slider::new(&mut self.card_w, MIN_CARD_W..=MAX_CARD_W).show_value(false))
+                .on_hover_text("Card size");
             // macOS has these in the real menu bar (Settings, View, Help).
             if cfg!(not(target_os = "macos")) {
                 ui.separator();
@@ -1320,6 +1437,9 @@ impl SolitaireApp {
                         ui.close();
                     }
                 });
+                if ui.button("Records").clicked() {
+                    self.show_records = !self.show_records;
+                }
                 ui.menu_button("Help", |ui| {
                     if ui.button("Better Solitaire Help  (F1)").clicked() {
                         self.show_help = true;
@@ -1640,6 +1760,7 @@ impl SolitaireApp {
             MenuCommand::Hint => self.request_hint(),
             MenuCommand::RageQuit => self.rage_quit(),
             MenuCommand::AmIStuck => self.ask_stuck(),
+            MenuCommand::Records => self.show_records = true,
             MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
             MenuCommand::PreviewCelebration => {
@@ -1868,6 +1989,15 @@ impl SolitaireApp {
     fn win_overlay(&mut self, ctx: &egui::Context) {
         let secs = self.timer.elapsed().as_secs();
         let score = scoring::display_score(self.game.score, secs, true);
+        let shown = *self.win_shown.get_or_insert_with(Instant::now);
+        let age = shown.elapsed().as_secs_f32();
+        let stats = self.records.get(self.game.draw_mode, self.game_difficulty);
+        let level = self.game_difficulty.name();
+        let mode = if self.game.draw_mode == DrawMode::One { "draw 1" } else { "draw 3" };
+        let ribbons: Vec<(String, String)> = self.win_records.iter().map(|r| ribbon_text(*r, level, mode)).collect();
+        if age < RIBBON_DELAY + RIBBON_STAGGER * ribbons.len() as f32 + 2.0 {
+            ctx.request_repaint();
+        }
         egui::Area::new(egui::Id::unique("win"))
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
@@ -1879,12 +2009,66 @@ impl SolitaireApp {
                             fmt_time(self.timer.elapsed()),
                             self.game.moves
                         ));
+                        if !self.game_surprise {
+                            ui.weak(format!(
+                                "{level}, {mode}: won {} of {}, streak {}",
+                                stats.won, stats.played, stats.streak
+                            ));
+                        }
+                        for (i, (title, detail)) in ribbons.iter().enumerate() {
+                            paint_ribbon(ui, title, detail, age - RIBBON_DELAY - RIBBON_STAGGER * i as f32);
+                        }
+                        ui.add_space(6.0);
                         if ui.button("Play again").clicked() {
                             self.new_game();
                         }
                     });
                 });
             });
+    }
+
+    fn records_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.records_tab, DrawMode::One, "Draw 1");
+            ui.selectable_value(&mut self.records_tab, DrawMode::Three, "Draw 3");
+        });
+        ui.add_space(6.0);
+        egui::Grid::new("records").striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
+            for h in ["", "Played", "Won", "Win %", "Streak", "Best streak", "Best time", "Fewest moves", "High score"] {
+                ui.strong(h);
+            }
+            ui.end_row();
+            let dash = || "-".to_string();
+            for level in Difficulty::ALL {
+                let s = self.records.get(self.records_tab, level);
+                ui.label(level.name());
+                ui.label(s.played.to_string());
+                ui.label(s.won.to_string());
+                ui.label(s.win_percent().map_or_else(dash, |p| format!("{p}%")));
+                ui.label(s.streak.to_string());
+                ui.label(s.best_streak.to_string());
+                ui.label(s.best_time.map_or_else(dash, |t| fmt_time(Duration::from_secs(t))));
+                ui.label(s.fewest_moves.map_or_else(dash, |m| m.to_string()));
+                ui.label(s.high_score.map_or_else(dash, |h| h.to_string()));
+                ui.end_row();
+            }
+        });
+        ui.add_space(8.0);
+        if self.confirm_reset {
+            ui.horizontal(|ui| {
+                ui.colored_label(RAGE_RED, "Erase every record, for both draw modes?");
+                if ui.button("Erase").clicked() {
+                    self.records.reset();
+                    self.save_records();
+                    self.confirm_reset = false;
+                }
+                if ui.button("Keep them").clicked() {
+                    self.confirm_reset = false;
+                }
+            });
+        } else if ui.button("Reset records...").clicked() {
+            self.confirm_reset = true;
+        }
     }
 }
 
@@ -1907,7 +2091,8 @@ impl eframe::App for SolitaireApp {
             while let Some(cmd) = self.menu.as_ref().and_then(|m| m.poll()) {
                 self.run_menu_command(ctx, cmd);
             }
-            let (can_undo, draw) = (self.game.can_undo() && self.rage.is_none(), self.draw_mode);
+            let can_undo = self.game.can_undo() && self.rage.is_none() && self.trash.is_none() && !self.game.board.is_won();
+            let draw = self.draw_mode;
             let level = self.difficulty;
             let can_ask = self.stuck_unlocked() && self.rage.is_none() && !self.game.board.is_won() && self.stuck_job.is_none();
             if let Some(menu) = &mut self.menu {
@@ -1975,6 +2160,7 @@ impl eframe::App for SolitaireApp {
         }
         if self.game.board.is_won() && !self.celebrated && !self.tweens.active() {
             self.celebrated = true;
+            self.record_win();
             let foundations = std::array::from_fn(|f| self.game.board.foundations[f].iter().map(|c| key(*c)).collect());
             self.start_celebration(ctx, foundations);
         }
@@ -2012,6 +2198,12 @@ impl eframe::App for SolitaireApp {
             .max_width(900.0)
             .vscroll(true)
             .show(&ctx, help::help_ui);
+        let mut open = self.show_records;
+        egui::Window::new("Records").open(&mut open).resizable(false).show(&ctx, |ui| self.records_ui(ui));
+        self.show_records = open;
+        if !open {
+            self.confirm_reset = false;
+        }
         let mut open = self.show_settings;
         egui::Window::new("Settings")
             .open(&mut open)

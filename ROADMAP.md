@@ -32,6 +32,10 @@
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
+- **Records** per draw mode and level (played, won, win %, streaks, best
+  time, fewest moves, high score) in records.txt; gold ribbons in the win box
+  for each new record (first win, best time, fewest moves, high score, best
+  streak) with sparks and a pulse; Records window with reset
 - **Winnability features**: after-the-fact verdict on abandon and rage quit
   (which move lost it, by binary search along the line of play); "Am I
   stuck?" unlocking after 3 minutes and 30 moves; the trash can (3% surprise
@@ -51,11 +55,6 @@
 
 ## Planned
 
-- **Score tracking / records**: per draw mode (and later per difficulty),
-  keep personal bests such as best time, fewest moves, and highest score,
-  plus games played, games won and win streaks. Beating a record gets its
-  own small celebration animation (distinct from the win celebration, e.g.
-  a "New best time!" banner with a flourish on the stat that improved)
 - **Rage quit variations**: different animations and different ways to
   throw the cards, picked at random: e.g. a hand and arm swiping across the
   table, a foot kicking the cards, alongside the current punch

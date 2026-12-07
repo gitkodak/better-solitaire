@@ -82,6 +82,22 @@ unwinnable one, and a few deals can never be won at all.
 
 Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
 
+## Records
+
+The game keeps your records separately for each level and for draw 1 and
+draw 3: games played and won, your win rate, your current and best winning
+streaks, and your best time, fewest moves, and highest score (from wins).
+
+Beat a record and the win box shows a gold ribbon for it. Your first win at a
+level gets its own ribbon too.
+
+A game counts once it is over and you made at least one move: a win, starting
+a new game partway through, or a rage quit. Surprise trash-can deals don't
+count, since they can't be won. Once a game is won, it's over: Undo is off.
+
+See them all in **Records** (in the Game menu on a Mac), where you can also
+reset them.
+
 ## Scoring
 
 - Waste to tableau: +5
@@ -146,18 +162,18 @@ the game was already lost (or never winnable at all).
 On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
-- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Draw 1 or Draw 3,
-  and the difficulty level.
+- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Records, Draw 1 or
+  Draw 3, and the difficulty level.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
 On Windows and Linux, the same things are in the toolbar: Appearance, Options,
-and Help.
+Records, and Help.
 
 ## Settings
 
-- **Card size**: the slider in the toolbar. Cards are drawn fresh at every size,
-  so they stay sharp.
+- **Card size**: the slider in the toolbar (and Larger/Smaller Cards in the View
+  menu on a Mac). Cards are drawn fresh at every size, so they stay sharp.
 - **Card animation speed**: from slow to instant.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table
@@ -192,7 +208,5 @@ always produces the same deal.
 
 ## Coming soon
 
-- **Personal records**: best time, fewest moves, and highest score, each with
-  its own celebration.
 - **More ways to rage quit**: an arm sweeping the table clear, a kick, and
   more.
