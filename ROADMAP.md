@@ -58,10 +58,22 @@
 
 ## Planned
 
-- **More rage quit variations**: punch, arm sweep and kick are done (random
-  pick per rage quit). Ideas for more: flipping the whole table, a karate
-  chop that splits it, a gust of wind, a cat jumping on the table. Polish:
-  the boot reads as a box; give it a clearer boot silhouette
+- **More rage quit variations** (punch, arm sweep and kick are done; each
+  rage quit picks one at random):
+  - **Table flip**: hands grab the near edge and flip the whole table up and
+    over; the felt rotates away in perspective and every card slides off and
+    tumbles out of the window
+  - **Karate chop**: a hand comes down edge-first, the table splits along a
+    jagged line, the two halves tilt apart and the cards slide into the gap
+    and off both sides
+  - **Gust of wind**: a whoosh of wind lines sweeps in from one side; cards
+    lift, flutter and drift away like leaves, the light ones first, with
+    lots of spin and slow, floaty arcs
+  - **Cat**: a cat leaps onto the table, lands in the middle, swats a few
+    cards off the edge one at a time with a paw, then sits down on what is
+    left (and the rest get pushed off as it settles)
+  - Polish: the kick's boot reads as a box; give it a clearer boot
+    silhouette
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot), e.g. Spider (1, 2 and 4 suits),
   FreeCell, Pyramid, TriPeaks, Yukon. Each needs its own rules, layout and
