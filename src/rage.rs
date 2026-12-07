@@ -251,7 +251,7 @@ pub fn paint_flip_hands(painter: &egui::Painter, area: Rect, card_w: f32, t: f32
     let spread = area.width() * 0.5 * (1.0 + 0.35 * a.sin());
     let y = if t < FLIP_START { area.bottom() + card_w * (1.0 - rise) } else { near_y };
     for side in [-1.0, 1.0] {
-        let x = area.center().x + side * (spread - card_w * 1.2);
+        let x = area.center().x + side * spread * 0.62;
         paint_hand(painter, pos2(x, y), card_w * 0.5, side);
     }
 }
@@ -357,7 +357,7 @@ pub fn paint_chop_hand(painter: &egui::Painter, area: Rect, card_w: f32, x: f32,
 // ---------------------------------------------------------------------
 // Gust of wind
 
-pub const WIND_SPEED: f32 = 900.0;
+pub const WIND_SPEED: f32 = 1200.0;
 
 /// Wavy wind lines blowing across from `start_x` in direction `dir`.
 /// Returns false once they have blown past.
@@ -380,7 +380,7 @@ pub fn paint_wind(painter: &egui::Painter, area: Rect, card_w: f32, start_x: f32
                 pos2(px, y + (f * 9.0 + t * 8.0 + k as f32).sin() * card_w * 0.12)
             })
             .collect();
-        painter.add(Shape::line(pts, Stroke::new(2.5, Color32::from_white_alpha(110))));
+        painter.add(Shape::line(pts, Stroke::new(3.5, Color32::from_white_alpha(160))));
     }
     any || t < 0.2
 }

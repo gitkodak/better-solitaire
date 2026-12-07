@@ -33,8 +33,11 @@
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
 - **Rage quit styles**: punch (crack, blast), arm sweep (cards go as the arm
-  reaches them), kick (table jumps, cards fly up); one picked at random;
-  Developer menu and demo states to trigger each
+  reaches them), kick (table jumps, cards fly up), table flip (felt turns
+  over to its wooden underside), karate chop (table splits, halves part),
+  gust of wind (cards flutter off like leaves), cat (swats three cards, sits,
+  the rest slide off); picked from a shuffle bag so none repeats back to
+  back; Developer menu and demo states to trigger each
 - **Records** per draw mode and level (played, won, win %, streaks, best
   time, fewest moves, high score) in records.txt; gold ribbons in the win box
   for each new record (first win, best time, fewest moves, high score, best
@@ -58,22 +61,9 @@
 
 ## Planned
 
-- **More rage quit variations** (punch, arm sweep and kick are done; each
-  rage quit picks one at random):
-  - **Table flip**: hands grab the near edge and flip the whole table up and
-    over; the felt rotates away in perspective and every card slides off and
-    tumbles out of the window
-  - **Karate chop**: a hand comes down edge-first, the table splits along a
-    jagged line, the two halves tilt apart and the cards slide into the gap
-    and off both sides
-  - **Gust of wind**: a whoosh of wind lines sweeps in from one side; cards
-    lift, flutter and drift away like leaves, the light ones first, with
-    lots of spin and slow, floaty arcs
-  - **Cat**: a cat leaps onto the table, lands in the middle, swats a few
-    cards off the edge one at a time with a paw, then sits down on what is
-    left (and the rest get pushed off as it settles)
-  - Polish: the kick's boot reads as a box; give it a clearer boot
-    silhouette
+- **More rage quit variations**: punch, sweep, kick, table flip, karate
+  chop, gust of wind and cat are done (shuffle bag, no back-to-back
+  repeats). Room for more later
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot), e.g. Spider (1, 2 and 4 suits),
   FreeCell, Pyramid, TriPeaks, Yukon. Each needs its own rules, layout and

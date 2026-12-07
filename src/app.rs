@@ -472,6 +472,31 @@ fn fmt_time(d: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// Draws a rage quit's limb (or wind, or cat). `shift` moves it from window
+/// coordinates into the painter's.
+fn paint_limb(rage: &Rage, area: Rect, card_w: f32, painter: &egui::Painter, shift: Vec2) {
+    let t = rage.started.elapsed().as_secs_f32();
+    let (area, impact) = (area.translate(shift), rage.impact + shift);
+    match rage.style {
+        RageStyle::Sweep => {
+            rage_fx::paint_sweep(painter, area, card_w, impact.x, rage.sweep_dir, impact.y, t);
+        }
+        RageStyle::Kick => {
+            rage_fx::paint_kick(painter, area, card_w, impact.x, t);
+        }
+        RageStyle::Flip => rage_fx::paint_flip_hands(painter, area, card_w, t),
+        RageStyle::Chop => rage_fx::paint_chop_hand(painter, area, card_w, impact.x, t),
+        RageStyle::Wind => {
+            rage_fx::paint_wind(painter, area, card_w, impact.x, rage.sweep_dir, t);
+        }
+        RageStyle::Cat => {
+            let dirs = rage.swats.map(|(_, d)| d);
+            rage_fx::paint_cat(painter, area, card_w, impact, -rage.sweep_dir, dirs, t);
+        }
+        RageStyle::Punch => {}
+    }
+}
+
 /// Record ribbons in the win box: when the first appears, and the gap
 /// between them.
 const RIBBON_DELAY: f32 = 0.35;
@@ -1226,7 +1251,7 @@ impl SolitaireApp {
             RageStyle::Chop => (pos2(a.left() + a.width() * (0.38 + 0.24 * fx), a.top()), None),
             // The wind starts just off the side it blows from.
             RageStyle::Wind => {
-                let x = if sweep_dir > 0.0 { a.left() - card_w * 2.0 } else { a.right() + card_w * 2.0 };
+                let x = if sweep_dir > 0.0 { a.left() - card_w * 0.5 } else { a.right() + card_w * 0.5 };
                 (pos2(x, a.center().y), None)
             }
             RageStyle::Cat => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.42), None),
@@ -1391,27 +1416,14 @@ impl SolitaireApp {
     }
 
     /// The arm or boot, drawn over the table.
+    /// The arm, hand, boot, wind or cat, drawn on the table. Once cards are
+    /// in the air it is drawn with them instead (see `show_celebration`), so
+    /// it stays in front of them.
     fn paint_rage_limb(&self, painter: &egui::Painter) {
-        let Some(rage) = &self.rage else { return };
-        let t = rage.started.elapsed().as_secs_f32();
-        let card_w = fit_card_width(self.card_w, self.board_area);
-        match rage.style {
-            RageStyle::Sweep => {
-                rage_fx::paint_sweep(painter, self.board_area, card_w, rage.impact.x, rage.sweep_dir, rage.impact.y, t);
+        if self.celebration.is_none() {
+            if let Some(rage) = &self.rage {
+                paint_limb(rage, self.board_area, fit_card_width(self.card_w, self.board_area), painter, Vec2::ZERO);
             }
-            RageStyle::Kick => {
-                rage_fx::paint_kick(painter, self.board_area, card_w, rage.impact.x, t);
-            }
-            RageStyle::Flip => rage_fx::paint_flip_hands(painter, self.board_area, card_w, t),
-            RageStyle::Chop => rage_fx::paint_chop_hand(painter, self.board_area, card_w, rage.impact.x, t),
-            RageStyle::Wind => {
-                rage_fx::paint_wind(painter, self.board_area, card_w, rage.impact.x, rage.sweep_dir, t);
-            }
-            RageStyle::Cat => {
-                let dirs = rage.swats.map(|(_, d)| d);
-                rage_fx::paint_cat(painter, self.board_area, card_w, rage.impact, -rage.sweep_dir, dirs, t);
-            }
-            RageStyle::Punch => {}
         }
     }
 
@@ -1481,8 +1493,11 @@ impl SolitaireApp {
             self.celebration = None;
             return;
         }
-        let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
+        let card_w = fit_card_width(self.card_w, self.board_area);
+        let px = (card_w * ctx.pixels_per_point()).round() as u32;
         let textures = &mut self.textures;
+        let (rage, board_area) = (self.rage.as_ref(), self.board_area);
+        let window_origin = active.origin;
         if active.overlay {
             let bounds = active.sim_bounds();
             let builder = egui::ViewportBuilder::default()
@@ -1510,6 +1525,9 @@ impl SolitaireApp {
                     sim.paint(ui.painter(), -origin.to_vec2(), &mut |k, up| {
                         textures.get(&ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
                     });
+                    if let Some(rage) = rage {
+                        paint_limb(rage, board_area, card_w, ui.painter(), window_origin - origin);
+                    }
                     false
                 },
             );
@@ -1523,6 +1541,9 @@ impl SolitaireApp {
             active.sim.paint(&painter, offset, &mut |k, up| {
                 textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
             });
+            if let Some(rage) = rage {
+                paint_limb(rage, board_area, card_w, &painter, Vec2::ZERO);
+            }
         }
         ctx.request_repaint();
     }
