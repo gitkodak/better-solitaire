@@ -47,15 +47,22 @@ mod tests {
     #[test]
     fn every_card_renders() {
         let r = Rasterizer::new();
-        for s in Suit::ALL {
-            for rank in 1..=13 {
-                let (w, h, _) = r
-                    .render_rgba(&art::card_svg(rank, s), 100)
-                    .unwrap_or_else(|| panic!("card {rank} {s:?} failed to render"));
-                assert_eq!((w, h), (100, 140));
+        for deck in art::Deck::ALL {
+            for s in Suit::ALL {
+                for rank in 1..=13 {
+                    let (w, h, _) = r
+                        .render_rgba(&art::card_svg(rank, s, deck), 100)
+                        .unwrap_or_else(|| panic!("{deck:?} card {rank} {s:?} failed to render"));
+                    assert_eq!((w, h), (100, 140));
+                }
             }
         }
-        assert!(r.render_rgba(&art::back_svg(), 100).is_some());
+        for back in art::Back::ALL {
+            let (_, _, px) = r.render_rgba(&art::back_svg(back), 100).unwrap();
+            // The pattern must actually fill the back, not leave it blank.
+            let centre = (70 * 100 + 50) * 4;
+            assert!(px[centre + 3] == 255 && px[centre..centre + 3].iter().any(|&c| c < 200), "{back:?} has no pattern");
+        }
     }
 
     /// Text silently disappears if no listed font resolves, so check that
@@ -70,7 +77,7 @@ mod tests {
     }
 }
 
-/// Writes every card to one PNG for eyeballing the art:
+/// Writes every card (both decks) and every back to one PNG for eyeballing:
 /// `SHEET=/path/out.png cargo test contact_sheet -- --ignored`
 #[cfg(test)]
 #[test]
@@ -80,16 +87,24 @@ fn contact_sheet() {
     let out = std::env::var("SHEET").expect("set SHEET to an output path");
     let r = Rasterizer::new();
     let (cw, ch, pad) = (125u32, 175u32, 8u32);
-    let mut sheet = tiny_skia::Pixmap::new(14 * (cw + pad) + pad, 4 * (ch + pad) + pad).unwrap();
+    let rows = 4 * art::Deck::ALL.len() as u32 + 1;
+    let mut sheet = tiny_skia::Pixmap::new(13 * (cw + pad) + pad, rows * (ch + pad) + pad).unwrap();
     sheet.fill(tiny_skia::Color::from_rgba8(24, 92, 58, 255));
-    for (row, s) in Suit::ALL.iter().enumerate() {
-        for col in 0..14u32 {
-            let svg = if col == 13 { art::back_svg() } else { art::card_svg(col as u8 + 1, *s) };
-            let (w, h, data) = r.render_rgba(&svg, cw).unwrap();
-            let card = tiny_skia::Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(w, h).unwrap()).unwrap();
-            let (x, y) = (pad + col * (cw + pad), pad + row as u32 * (ch + pad));
-            sheet.draw_pixmap(x as i32, y as i32, card.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    let mut put = |svg: String, col: u32, row: u32| {
+        let (w, h, data) = r.render_rgba(&svg, cw).unwrap();
+        let card = tiny_skia::Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(w, h).unwrap()).unwrap();
+        let (x, y) = (pad + col * (cw + pad), pad + row * (ch + pad));
+        sheet.draw_pixmap(x as i32, y as i32, card.as_ref(), &tiny_skia::PixmapPaint::default(), tiny_skia::Transform::identity(), None);
+    };
+    for (d, deck) in art::Deck::ALL.iter().enumerate() {
+        for (row, s) in Suit::ALL.iter().enumerate() {
+            for col in 0..13u32 {
+                put(art::card_svg(col as u8 + 1, *s, *deck), col, d as u32 * 4 + row as u32);
+            }
         }
+    }
+    for (i, back) in art::Back::ALL.iter().enumerate() {
+        put(art::back_svg(*back), i as u32, rows - 1);
     }
     sheet.save_png(out).unwrap();
 }

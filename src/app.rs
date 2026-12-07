@@ -64,30 +64,62 @@ impl Face {
     }
 }
 
-/// Rasterized card images for the current on-screen pixel size. Changing the
-/// size throws them away and they are re-rendered from SVG on demand.
+/// Rasterized card images for the current deck, back and on-screen pixel
+/// size. Changing any of those throws them away; they are re-rendered from
+/// SVG on demand.
 struct CardTextures {
     raster: Rasterizer,
     px: u32,
+    deck: art::Deck,
+    back: art::Back,
     map: HashMap<Face, TextureHandle>,
+    /// Small fixed-size previews for the Appearance window.
+    thumbs: HashMap<String, TextureHandle>,
 }
 
 impl CardTextures {
+    fn new() -> Self {
+        CardTextures {
+            raster: Rasterizer::new(),
+            px: 0,
+            deck: art::Deck::Classic,
+            back: art::Back::BlueLattice,
+            map: HashMap::new(),
+            thumbs: HashMap::new(),
+        }
+    }
+
+    fn set_style(&mut self, deck: art::Deck, back: art::Back) {
+        if (deck, back) != (self.deck, self.back) {
+            self.deck = deck;
+            self.back = back;
+            self.map.clear();
+        }
+    }
+
     fn get(&mut self, ctx: &egui::Context, face: Face, px: u32) -> egui::TextureId {
         if px != self.px {
             self.map.clear();
             self.px = px;
         }
-        let raster = &self.raster;
+        let (raster, deck, back) = (&self.raster, self.deck, self.back);
         self.map
             .entry(face)
             .or_insert_with(|| {
                 let svg = match face {
-                    Face::Front(r, s) => art::card_svg(r, s),
-                    Face::Back => art::back_svg(),
+                    Face::Front(r, s) => art::card_svg(r, s, deck),
+                    Face::Back => art::back_svg(back),
                 };
                 ctx.load_texture(format!("{face:?}"), raster.rasterize(&svg, px), TextureOptions::LINEAR)
             })
+            .id()
+    }
+
+    fn thumb(&mut self, ctx: &egui::Context, name: String, px: u32, svg: impl FnOnce() -> String) -> egui::TextureId {
+        let raster = &self.raster;
+        self.thumbs
+            .entry(format!("{name}@{px}"))
+            .or_insert_with(|| ctx.load_texture(name, raster.rasterize(&svg(), px), TextureOptions::LINEAR))
             .id()
     }
 }
@@ -313,6 +345,9 @@ pub struct SolitaireApp {
     demo_rage: bool,
     show_help: bool,
     show_about: bool,
+    show_appearance: bool,
+    deck: art::Deck,
+    back: art::Back,
     #[cfg(target_os = "macos")]
     menu: Option<help::NativeMenu>,
 }
@@ -355,7 +390,7 @@ impl SolitaireApp {
             card_w: 100.0,
             anim_ms: 180.0,
             celebrate_outside: true,
-            textures: CardTextures { raster: Rasterizer::new(), px: 0, map: HashMap::new() },
+            textures: CardTextures::new(),
             drag: None,
             timer: Timer::default(),
             tweens: Tweens::default(),
@@ -375,6 +410,9 @@ impl SolitaireApp {
             demo_rage: demo == "rage",
             show_help: demo == "help",
             show_about: demo == "about",
+            show_appearance: demo == "appearance",
+            deck: art::Deck::Classic,
+            back: art::Back::BlueLattice,
             #[cfg(target_os = "macos")]
             menu: help::NativeMenu::install(&cc.egui_ctx),
         }
@@ -851,6 +889,9 @@ impl SolitaireApp {
             ui.label("Card size");
             ui.add(egui::Slider::new(&mut self.card_w, MIN_CARD_W..=MAX_CARD_W).show_value(false));
             ui.separator();
+            if ui.button("Appearance").clicked() {
+                self.show_appearance = !self.show_appearance;
+            }
             ui.menu_button("Options", |ui| {
                 ui.label("Card animation speed");
                 ui.add(
@@ -1112,6 +1153,60 @@ impl SolitaireApp {
         }
     }
 
+    /// Pick the card faces, card back (and later the table).
+    fn appearance_ui(&mut self, ui: &mut egui::Ui) {
+        const THUMB_W: f32 = 56.0;
+        let ctx = ui.ctx().clone();
+        let px = (THUMB_W * ctx.pixels_per_point()).round() as u32;
+        let size = vec2(THUMB_W, THUMB_W * ASPECT);
+        // A framed choice; clicking anywhere in it (images included) picks it.
+        let pick = |ui: &mut egui::Ui, selected: bool, add: &mut dyn FnMut(&mut egui::Ui) -> bool| {
+            let stroke = if selected { Stroke::new(3.0, HINT_GOLD) } else { Stroke::new(1.0, Color32::from_gray(90)) };
+            let shown = egui::Frame::new()
+                .stroke(stroke)
+                .corner_radius(6.0)
+                .inner_margin(6.0)
+                .show(ui, |ui| ui.vertical(|ui| add(ui)).inner);
+            shown.inner || shown.response.interact(Sense::click()).clicked()
+        };
+        let thumb = |ui: &mut egui::Ui, id: egui::TextureId| {
+            ui.add(egui::Image::new((id, size)).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        };
+
+        ui.label(egui::RichText::new("Cards").strong());
+        ui.horizontal(|ui| {
+            for deck in art::Deck::ALL {
+                let mut ids = Vec::new();
+                for (r, s) in [(13, Suit::Hearts), (10, Suit::Spades)] {
+                    ids.push(self.textures.thumb(&ctx, format!("{deck:?}-{r}-{s:?}"), px, || art::card_svg(r, s, deck)));
+                }
+                let clicked = pick(ui, self.deck == deck, &mut |ui| {
+                    let hit = ui.horizontal(|ui| ids.iter().fold(false, |hit, id| thumb(ui, *id) | hit)).inner;
+                    ui.label(deck.name());
+                    hit
+                });
+                if clicked {
+                    self.deck = deck;
+                }
+            }
+        });
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Card back").strong());
+        ui.horizontal_wrapped(|ui| {
+            for back in art::Back::ALL {
+                let id = self.textures.thumb(&ctx, format!("{back:?}"), px, || art::back_svg(back));
+                let clicked = pick(ui, self.back == back, &mut |ui| {
+                    let hit = thumb(ui, id);
+                    ui.small(back.name());
+                    hit
+                });
+                if clicked {
+                    self.back = back;
+                }
+            }
+        });
+    }
+
     fn win_overlay(&mut self, ctx: &egui::Context) {
         let secs = self.timer.elapsed().as_secs();
         let score = scoring::display_score(self.game.score, secs, true);
@@ -1216,6 +1311,13 @@ impl eframe::App for SolitaireApp {
             .max_width(900.0)
             .vscroll(true)
             .show(&ctx, help::help_ui);
+        let mut open = self.show_appearance;
+        egui::Window::new("Appearance")
+            .open(&mut open)
+            .resizable(false)
+            .show(&ctx, |ui| self.appearance_ui(ui));
+        self.show_appearance = open;
+        self.textures.set_style(self.deck, self.back);
         egui::Window::new("About Better Solitaire")
             .open(&mut self.show_about)
             .collapsible(false)

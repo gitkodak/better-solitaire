@@ -11,9 +11,86 @@ pub const CARD_W: f32 = 250.0;
 pub const CARD_H: f32 = 350.0;
 
 const FONT: &str = "Georgia, 'Times New Roman', 'DejaVu Serif', 'Liberation Serif', serif";
-const RED: &str = "#c62828";
+/// Bright, slightly orange red: it keeps its contrast against black for
+/// colour-blind players (about 40% more than a typical dark card red under
+/// simulated protanopia). Decks stay two-colour on purpose.
+const RED: &str = "#f23a1d";
 const BLACK: &str = "#1b1b1b";
 const GOLD: &str = "#d4a72c";
+
+/// Card face designs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Deck {
+    Classic,
+    /// Big corner index with the suit beside it, readable at small sizes
+    /// and in tight fans; smaller centre art.
+    LargePrint,
+}
+
+impl Deck {
+    pub const ALL: [Deck; 2] = [Deck::Classic, Deck::LargePrint];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Deck::Classic => "Classic",
+            Deck::LargePrint => "Large print",
+        }
+    }
+}
+
+/// Card back designs: a colour scheme and a repeating pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Back {
+    BlueLattice,
+    RedLattice,
+    GreenDots,
+    CharcoalWaves,
+    PurpleStripes,
+    GoldChecks,
+}
+
+#[derive(Clone, Copy)]
+enum Pattern {
+    Lattice,
+    Dots,
+    Waves,
+    Stripes,
+    Checks,
+}
+
+impl Back {
+    pub const ALL: [Back; 6] = [
+        Back::BlueLattice,
+        Back::RedLattice,
+        Back::GreenDots,
+        Back::CharcoalWaves,
+        Back::PurpleStripes,
+        Back::GoldChecks,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Back::BlueLattice => "Blue lattice",
+            Back::RedLattice => "Red lattice",
+            Back::GreenDots => "Green dots",
+            Back::CharcoalWaves => "Charcoal waves",
+            Back::PurpleStripes => "Purple stripes",
+            Back::GoldChecks => "Gold checks",
+        }
+    }
+
+    /// (base, pattern lines, accent, frame) colours and the pattern.
+    fn style(self) -> (&'static str, &'static str, &'static str, &'static str, Pattern) {
+        match self {
+            Back::BlueLattice => ("#1f4f8b", "#7fa6dc", "#c9daf2", "#173d6c", Pattern::Lattice),
+            Back::RedLattice => ("#9e1b1b", "#e88a7d", "#f7d2cb", "#6e1111", Pattern::Lattice),
+            Back::GreenDots => ("#1f6b45", "#6fc79a", "#d7f1e2", "#134a2f", Pattern::Dots),
+            Back::CharcoalWaves => ("#2b2f36", "#8a93a3", "#d0d5de", "#16191d", Pattern::Waves),
+            Back::PurpleStripes => ("#4b2a7a", "#6d45a8", "#cbb8ea", "#311a52", Pattern::Stripes),
+            Back::GoldChecks => ("#7a5a12", "#a37a1e", "#f1d58a", "#4e3a0b", Pattern::Checks),
+        }
+    }
+}
 
 fn ink(s: Suit) -> &'static str {
     if s.is_red() { RED } else { BLACK }
@@ -52,6 +129,16 @@ fn corner_index(rank: u8, s: Suit) -> String {
         ink(s),
         rank_label(rank),
         pip(s, 30.0, 79.0, 28.0, false)
+    )
+}
+
+fn corner_index_large(rank: u8, s: Suit) -> String {
+    let (size, spacing, pip_x) = if rank == 10 { (58, -7, 104.0) } else { (72, 0, 96.0) };
+    format!(
+        r#"<text x="44" y="72" font-family="{FONT}" font-size="{size}" font-weight="bold" text-anchor="middle" letter-spacing="{spacing}" fill="{}">{}</text>{}"#,
+        ink(s),
+        rank_label(rank),
+        pip(s, pip_x, 36.0, 34.0, false)
     )
 }
 
@@ -145,20 +232,50 @@ fn wrap(body: &str) -> String {
     )
 }
 
-pub fn card_svg(rank: u8, s: Suit) -> String {
-    let corner = corner_index(rank, s);
-    let center = match rank {
+pub fn card_svg(rank: u8, s: Suit, deck: Deck) -> String {
+    let corner = match deck {
+        Deck::Classic => corner_index(rank, s),
+        Deck::LargePrint => corner_index_large(rank, s),
+    };
+    let mut center = match rank {
         1 => ace(s),
         2..=10 => pips(rank, s),
         _ => court(rank, s),
     };
+    if deck == Deck::LargePrint {
+        // Shrink the centre art to clear the big corner indexes.
+        let k = if rank == 1 { 0.8 } else { 0.72 };
+        center = format!(r#"<g transform="translate(125 175) scale({k}) translate(-125 -175)">{center}</g>"#);
+    }
     wrap(&format!(
         r##"<rect x="1.5" y="1.5" width="247" height="347" rx="16" fill="#fffdf7" stroke="#a8a395" stroke-width="3"/>{corner}<g transform="rotate(180 125 175)">{corner}</g>{center}"##
     ))
 }
 
-pub fn back_svg() -> String {
-    wrap(
-        r##"<defs><pattern id="lattice" width="22" height="22" patternUnits="userSpaceOnUse"><rect width="22" height="22" fill="#1f4f8b"/><path d="M11 0 L22 11 L11 22 L0 11 Z" fill="none" stroke="#7fa6dc" stroke-width="1.6"/><circle cx="11" cy="11" r="2.2" fill="#c9daf2"/></pattern></defs><rect x="1.5" y="1.5" width="247" height="347" rx="16" fill="#fdfdfb" stroke="#9aa3ad" stroke-width="3"/><rect x="14" y="14" width="222" height="322" rx="10" fill="url(#lattice)" stroke="#173d6c" stroke-width="3"/><rect x="24" y="24" width="202" height="302" rx="6" fill="none" stroke="#c9daf2" stroke-width="2" opacity="0.7"/>"##,
-    )
+fn pattern_tile(p: Pattern, base: &str, line: &str, accent: &str) -> String {
+    match p {
+        Pattern::Lattice => format!(
+            r#"<pattern id="pat" width="22" height="22" patternUnits="userSpaceOnUse"><rect width="22" height="22" fill="{base}"/><path d="M11 0 L22 11 L11 22 L0 11 Z" fill="none" stroke="{line}" stroke-width="1.6"/><circle cx="11" cy="11" r="2.2" fill="{accent}"/></pattern>"#
+        ),
+        Pattern::Dots => format!(
+            r#"<pattern id="pat" width="22" height="22" patternUnits="userSpaceOnUse"><rect width="22" height="22" fill="{base}"/><circle cx="5.5" cy="5.5" r="3" fill="{line}"/><circle cx="16.5" cy="16.5" r="3" fill="{line}"/><circle cx="16.5" cy="5.5" r="1.3" fill="{accent}"/><circle cx="5.5" cy="16.5" r="1.3" fill="{accent}"/></pattern>"#
+        ),
+        Pattern::Waves => format!(
+            r#"<pattern id="pat" width="24" height="12" patternUnits="userSpaceOnUse"><rect width="24" height="12" fill="{base}"/><path d="M0 6 Q6 0 12 6 T24 6" fill="none" stroke="{line}" stroke-width="1.8"/><circle cx="6" cy="9.5" r="0.9" fill="{accent}"/></pattern>"#
+        ),
+        Pattern::Stripes => format!(
+            r#"<pattern id="pat" width="14" height="14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="14" height="14" fill="{base}"/><rect width="5" height="14" fill="{line}"/><rect x="9" width="1.2" height="14" fill="{accent}"/></pattern>"#
+        ),
+        Pattern::Checks => format!(
+            r#"<pattern id="pat" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="{base}"/><rect width="8" height="8" fill="{line}"/><rect x="8" y="8" width="8" height="8" fill="{line}"/><rect x="6" y="6" width="4" height="4" fill="{accent}"/></pattern>"#
+        ),
+    }
+}
+
+pub fn back_svg(back: Back) -> String {
+    let (base, line, accent, frame, pattern) = back.style();
+    let tile = pattern_tile(pattern, base, line, accent);
+    wrap(&format!(
+        r##"<defs>{tile}</defs><rect x="1.5" y="1.5" width="247" height="347" rx="16" fill="#fdfdfb" stroke="#9aa3ad" stroke-width="3"/><rect x="14" y="14" width="222" height="322" rx="10" fill="url(#pat)" stroke="{frame}" stroke-width="3"/><rect x="24" y="24" width="202" height="302" rx="6" fill="none" stroke="{accent}" stroke-width="2" opacity="0.7"/>"##
+    ))
 }
