@@ -261,6 +261,8 @@ pub struct SolitaireApp {
     celebration: Option<ActiveCelebration>,
     celebrated: bool,
     rng: SplitMix64,
+    /// Whether the main window has been switched back to opaque (see logic()).
+    root_made_opaque: bool,
 }
 
 fn random_seed() -> u64 {
@@ -306,6 +308,7 @@ impl SolitaireApp {
             celebration: None,
             celebrated: false,
             rng: SplitMix64::new(random_seed()),
+            root_made_opaque: false,
         }
     }
 
@@ -760,6 +763,15 @@ impl eframe::App for SolitaireApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !self.root_made_opaque {
+            // The main window is created transparent only because the
+            // renderer decides once, from the main window, whether any
+            // window may be see-through (the celebration overlay needs it).
+            // Left transparent, macOS draws an invisible title bar, so make
+            // the main window opaque again straight away.
+            self.root_made_opaque = true;
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Transparent(false));
+        }
         self.handle_shortcuts(ctx);
         self.auto_complete_step(ctx);
         self.tweens.prune(Instant::now());

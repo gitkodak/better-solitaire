@@ -6,6 +6,7 @@ mod celebrate;
 mod game;
 mod render;
 mod scoring;
+mod solver;
 
 use eframe::egui;
 
@@ -16,8 +17,9 @@ fn main() -> eframe::Result {
             .with_inner_size([1100.0, 820.0])
             .with_min_inner_size([560.0, 420.0])
             // The renderer only supports see-through windows if the root
-            // window asks for it. The game window stays opaque (its panels
-            // cover it), but the win-celebration overlay needs it.
+            // window asks for it at creation. The celebration overlay needs
+            // that; the app switches the main window back to opaque on its
+            // first frame (otherwise macOS hides the title bar).
             .with_transparent(true),
         ..Default::default()
     };
