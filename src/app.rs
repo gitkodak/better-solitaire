@@ -365,6 +365,8 @@ pub struct SolitaireApp {
     hint_note: Option<String>,
     /// The last winning line found; reused while the player follows it.
     line: Option<Line>,
+    /// Developer tools are shown (see `help::dev_mode`).
+    dev: bool,
     /// `BETTER_SOLITAIRE_DEMO=hint`: ask for a hint once the board is up.
     demo_hint: bool,
     rage: Option<Rage>,
@@ -411,6 +413,7 @@ fn demo_win_board() -> Board {
 impl SolitaireApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
+        let dev = help::dev_mode();
         let settings_dir = if demo.is_empty() { settings::config_dir() } else { None };
         let saved = settings_dir.as_deref().map(settings::load).unwrap_or_default();
         let draw_mode = saved.draw_mode;
@@ -457,7 +460,8 @@ impl SolitaireApp {
             saved,
             save_due: None,
             #[cfg(target_os = "macos")]
-            menu: help::NativeMenu::install(&cc.egui_ctx),
+            menu: help::NativeMenu::install(&cc.egui_ctx, dev),
+            dev,
         }
     }
 
@@ -1239,7 +1243,7 @@ impl SolitaireApp {
         ui.weak("Lower is faster. 0 turns animation off.");
         ui.separator();
         ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
-        if ui.button("Preview win celebration").clicked() {
+        if self.dev && ui.button("Preview win celebration (dev)").clicked() {
             let ctx = ui.ctx().clone();
             self.preview_celebration(&ctx);
             return true;
@@ -1272,7 +1276,11 @@ impl SolitaireApp {
             MenuCommand::RageQuit => self.rage_quit(),
             MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
-            MenuCommand::PreviewCelebration => self.preview_celebration(ctx),
+            MenuCommand::PreviewCelebration => {
+                if self.dev {
+                    self.preview_celebration(ctx);
+                }
+            }
             MenuCommand::BiggerCards => self.card_w = (self.card_w + 10.0).min(MAX_CARD_W),
             MenuCommand::SmallerCards => self.card_w = (self.card_w - 10.0).max(MIN_CARD_W),
         }

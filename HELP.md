@@ -97,8 +97,7 @@ the game was already lost (or never winnable at all).
 On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
-- **Game**: New Game, Undo, Hint, Rage Quit, Draw 1 or Draw 3, and a preview
-  of the win celebration.
+- **Game**: New Game, Undo, Hint, Rage Quit, Draw 1 or Draw 3.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
@@ -113,7 +112,6 @@ and Help.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table
   to skip the celebration.
-- **Preview win celebration**: see one without winning.
 
 ## Appearance
 

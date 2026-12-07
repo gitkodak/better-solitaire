@@ -1,0 +1,71 @@
+# Developing Better Solitaire
+
+Notes for working on the game. Player-facing help lives in HELP.md (it is
+compiled into the app); plans live in ROADMAP.md.
+
+## Building and running
+
+- `cargo run` runs a development build.
+- `cargo test` runs the test suite.
+- `scripts/bundle-macos.sh [--universal]` builds
+  `target/release/bundle/Better Solitaire.app`.
+- `scripts/publish-local.sh` builds the bundle and installs it to
+  `~/Applications/Better Solitaire.app`, swapping it in atomically so a copy
+  that is already running is not disturbed.
+
+## Dev mode
+
+Developer tools are hidden from players. Turn them on with either:
+
+- the `--dev` switch: `cargo run -- --dev`, or for the app bundle
+  `open -a "Better Solitaire" --args --dev`
+- the environment variable `BETTER_SOLITAIRE_DEV=1` (any value except empty
+  or `0`)
+
+Dev mode adds:
+
+- a **Developer** menu on macOS with **Preview Win Celebration**
+- a **Preview win celebration (dev)** button in Settings (and in the Options
+  menu on Windows and Linux)
+
+## Demo states
+
+`BETTER_SOLITAIRE_DEMO` starts the game in a particular state, for checking
+things without playing up to them. Demo runs never read or write the
+player's settings.
+
+- `win`: a finished board, so auto-complete and the win celebration play
+- `hint`: deal #523323127 with a hint requested at once
+- `rage`: rage quits as soon as the deal has landed
+- `help`, `about`, `settings`, `appearance`: opens that window
+
+## Settings
+
+Settings are stored as `settings.txt` (plain `key = value` lines) in:
+
+- macOS: `~/Library/Application Support/Better Solitaire`
+- Windows: `%APPDATA%\Better Solitaire`
+- Linux: `$XDG_CONFIG_HOME/better-solitaire` (default `~/.config/...`)
+
+`BETTER_SOLITAIRE_CONFIG_DIR` points the game at another folder, which is
+how to test settings without touching your own.
+
+## Solver tools
+
+These are ignored tests, run explicitly:
+
+- `cargo test --release solver_bench -- --ignored --nocapture` with
+  `SOLVER_MODE=1|3`, `SOLVER_SEEDS=a-b` or `a,b,c`, `SOLVER_BUDGET=nodes`:
+  counts Winnable / Unwinnable / Unknown and lists the Unknown deals.
+- `cargo test --release solver_crosscheck -- --ignored --nocapture`:
+  confirms every Unwinnable verdict against a search without the pruning
+  rules that are not formally proven.
+- `cargo test --release solver_stats -- --ignored --nocapture`: the
+  500-deal benchmark quoted in ROADMAP.md.
+
+## Art review sheets
+
+- `SHEET=/path/cards.png cargo test contact_sheet -- --ignored`: every card
+  in every deck, plus every back.
+- `BG_SHEET=/path/bg.png cargo test bg_sheet -- --ignored`: each table
+  background repeated 2 x 2, to spot seams.

@@ -6,6 +6,17 @@ use eframe::egui::{self, RichText, text::LayoutJob, TextFormat, FontId};
 pub const HELP_MD: &str = include_str!("../HELP.md");
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Developer mode: exposes tools players should not see (previews of
+/// celebrations and the like). On when started with `--dev` or with
+/// `BETTER_SOLITAIRE_DEV` set to anything but `0` or empty.
+pub fn dev_mode() -> bool {
+    dev_mode_from(std::env::args().skip(1), std::env::var("BETTER_SOLITAIRE_DEV").ok().as_deref())
+}
+
+fn dev_mode_from(mut args: impl Iterator<Item = String>, env: Option<&str>) -> bool {
+    args.any(|a| a == "--dev") || env.is_some_and(|v| !v.is_empty() && v != "0")
+}
 pub const BUILD: &str = env!("BUILD_GIT_HASH");
 pub const BUILD_DATE: &str = env!("BUILD_DATE");
 
@@ -100,7 +111,8 @@ mod native {
     }
 
     impl NativeMenu {
-        pub fn install(ctx: &egui::Context) -> Option<NativeMenu> {
+        /// `dev` adds the Developer menu.
+        pub fn install(ctx: &egui::Context, dev: bool) -> Option<NativeMenu> {
             use MenuCommand as C;
             let sep = PredefinedMenuItem::separator;
             let app = Submenu::with_items(
@@ -136,8 +148,6 @@ mod native {
                     &sep(),
                     &draw_one,
                     &draw_three,
-                    &sep(),
-                    &item(C::PreviewCelebration, "Preview Win Celebration", None),
                 ],
             )
             .ok()?;
@@ -160,6 +170,16 @@ mod native {
             .ok()?;
             let help_menu = Submenu::with_items("Help", true, &[&item(C::Help, "Better Solitaire Help", None)]).ok()?;
             let menu = Menu::with_items(&[&app, &game, &view, &window, &help_menu]).ok()?;
+            if dev {
+                let developer = Submenu::with_items(
+                    "Developer",
+                    true,
+                    &[&item(C::PreviewCelebration, "Preview Win Celebration", None)],
+                )
+                .ok()?;
+                // Just before Window and Help, where macOS expects them.
+                menu.insert(&developer, 3).ok()?;
+            }
             menu.init_for_nsapp();
             window.set_as_windows_menu_for_nsapp();
             help_menu.set_as_help_menu_for_nsapp();
@@ -318,6 +338,17 @@ mod tests {
         for c in MenuCommand::ALL {
             assert_eq!(MenuCommand::from_id(c.id()), Some(c));
         }
+    }
+
+    #[test]
+    fn dev_mode_needs_the_switch_or_the_variable() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
+        assert!(!dev_mode_from(args(&[]), None));
+        assert!(!dev_mode_from(args(&["--devious"]), None));
+        assert!(!dev_mode_from(args(&[]), Some("")));
+        assert!(!dev_mode_from(args(&[]), Some("0")));
+        assert!(dev_mode_from(args(&["--dev"]), None));
+        assert!(dev_mode_from(args(&[]), Some("1")));
     }
 
     #[test]
