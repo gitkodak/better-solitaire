@@ -24,6 +24,14 @@
 - Help (HELP.md, compiled in) and About (version, git build, build date,
   platform); native macOS menu bar (app menu, Window, Help), in-window Help
   menu elsewhere; F1 opens help
+- Card faces (Classic, Large print) and six card backs; six built-in table
+  backgrounds generated in code as seamless tiles; Appearance window
+- Bright red for red suits; decks stay two-colour (colour-blind friendly;
+  no four-colour decks, by request)
+- macOS menu bar: Settings (Cmd+,), Game and View menus
+- Settings remembered between launches (settings.txt in the platform
+  settings folder; demo runs never touch it)
+- Cards shrink to fit the window when the chosen size would overflow
 - `scripts/publish-local.sh` installs the current build to
   ~/Applications/Better Solitaire.app for playing
 
@@ -57,7 +65,6 @@
   - **"Am I stuck?"**: an on-demand check that only becomes available after
     both a minimum time and a minimum number of moves in the current game
     (thresholds to tune), so it can't be used as a crutch from the start.
-- Persistent settings
 - **Score tracking / records**: per draw mode (and later per difficulty),
   keep personal bests such as best time, fewest moves, and highest score,
   plus games played, games won and win streaks. Beating a record gets its
@@ -71,13 +78,10 @@
   draw-one 10%, draw-three 13% (down from 14% and 19% after the run-split
   pruning rule and restarts with perturbed move order)
 
-## Look and feel (noted for later)
+## Look and feel (still to do)
 
-- **Card variants**: several built-in decks (e.g. classic, large-index for
-  small sizes, four-colour suits, minimal) and several card backs, all as
-  generated SVG so they stay sharp at any size; selectable in Options
-- **Background variants**: built-in table backgrounds made as small tiling
-  images so they add little to the app's size (or generated SVG tiles)
-- **Custom background**: the player picks their own picture, displayed either
-  stretched to fill the window or tiled
-- Replaceable card art (custom decks)
+- **Custom background**: the player's own picture, stretched, filled
+  (cropped to keep its shape) or tiled; chosen with a file picker or by
+  dropping the picture on the window
+- More decks (e.g. minimal) and support for replaceable card art
+- Never a four-colour deck: the user is colour-blind and finds it harder

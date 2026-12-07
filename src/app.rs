@@ -20,6 +20,7 @@ use crate::help::{self, MenuCommand};
 use crate::rage::Crack;
 use crate::render::Rasterizer;
 use crate::scoring;
+use crate::settings::{self, Settings, Table};
 use crate::solver::{self, Action, Line, Verdict};
 
 const FELT: Color32 = Color32::from_rgb(24, 92, 58);
@@ -156,6 +157,31 @@ struct Drag {
     grab: Vec2,
 }
 
+/// The card width actually used: the chosen size, shrunk if needed so all
+/// seven columns (plus margins) fit across the table.
+fn fit_card_width(chosen: f32, area: Rect) -> f32 {
+    // Seven cards, six gaps and two side margins, each gap 0.12 card wide.
+    let widest = area.width() / (7.0 + 8.0 * 0.12);
+    if widest.is_finite() && widest > 0.0 { chosen.min(widest).max(1.0) } else { chosen }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn cards_shrink_to_fit_but_never_grow() {
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 600.0));
+        let w = fit_card_width(150.0, narrow);
+        assert!(w < 150.0);
+        let layout = Layout::new(narrow, 150.0, &Board::deal(1), DrawMode::One);
+        let last = layout.slot(PileId::Tableau(6));
+        assert!(last.right() <= narrow.right(), "seventh column {last:?} spills out of {narrow:?}");
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(3000.0, 600.0));
+        assert_eq!(fit_card_width(150.0, wide), 150.0);
+    }
+}
+
 /// Where everything sits on screen for a given board and card size.
 struct Layout {
     w: f32,
@@ -180,7 +206,7 @@ struct Placed {
 
 impl Layout {
     fn new(area: Rect, card_w: f32, board: &Board, draw_mode: DrawMode) -> Self {
-        let w = card_w;
+        let w = fit_card_width(card_w, area);
         let h = w * ASPECT;
         let gap = w * 0.12;
         let board_w = 7.0 * w + 6.0 * gap;
@@ -348,7 +374,12 @@ pub struct SolitaireApp {
     show_about: bool,
     show_appearance: bool,
     show_settings: bool,
-    background: Background,
+    table: Table,
+    /// Where settings are kept; None for demo runs, which must never
+    /// overwrite the player's settings.
+    settings_dir: Option<std::path::PathBuf>,
+    saved: Settings,
+    save_due: Option<Instant>,
     bg_textures: HashMap<Background, TextureHandle>,
     deck: art::Deck,
     back: art::Back,
@@ -379,9 +410,11 @@ fn demo_win_board() -> Board {
 
 impl SolitaireApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let draw_mode = DrawMode::One;
-        let mut game = Game::new(random_seed(), draw_mode);
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
+        let settings_dir = if demo.is_empty() { settings::config_dir() } else { None };
+        let saved = settings_dir.as_deref().map(settings::load).unwrap_or_default();
+        let draw_mode = saved.draw_mode;
+        let mut game = Game::new(random_seed(), draw_mode);
         match demo.as_str() {
             "win" => game.board = demo_win_board(),
             // A deal where the first winning line starts in the stock.
@@ -391,9 +424,9 @@ impl SolitaireApp {
         SolitaireApp {
             game,
             draw_mode,
-            card_w: 100.0,
-            anim_ms: 180.0,
-            celebrate_outside: true,
+            card_w: saved.card_w.clamp(MIN_CARD_W, MAX_CARD_W),
+            anim_ms: saved.anim_ms.min(MAX_ANIM_MS),
+            celebrate_outside: saved.celebrate_outside,
             textures: CardTextures::new(),
             drag: None,
             timer: Timer::default(),
@@ -416,13 +449,57 @@ impl SolitaireApp {
             show_about: demo == "about",
             show_appearance: demo == "appearance",
             show_settings: demo == "settings",
-            background: Background::GreenFelt,
+            table: saved.table,
             bg_textures: HashMap::new(),
-            deck: art::Deck::Classic,
-            back: art::Back::BlueLattice,
+            deck: saved.deck,
+            back: saved.back,
+            settings_dir,
+            saved,
+            save_due: None,
             #[cfg(target_os = "macos")]
             menu: help::NativeMenu::install(&cc.egui_ctx),
         }
+    }
+
+    fn current_settings(&self) -> Settings {
+        Settings {
+            draw_mode: self.draw_mode,
+            card_w: self.card_w,
+            anim_ms: self.anim_ms,
+            celebrate_outside: self.celebrate_outside,
+            deck: self.deck,
+            back: self.back,
+            table: self.table,
+            picture: self.saved.picture.clone(),
+            picture_mode: self.saved.picture_mode,
+        }
+    }
+
+    /// Saves shortly after a change: dragging a slider writes once, not on
+    /// every frame, and quitting soon after still keeps the change.
+    fn autosave(&mut self, ctx: &egui::Context) {
+        const DELAY: Duration = Duration::from_millis(400);
+        let current = self.current_settings();
+        if current == self.saved {
+            self.save_due = None;
+            return;
+        }
+        let due = *self.save_due.get_or_insert_with(|| Instant::now() + DELAY);
+        if Instant::now() >= due {
+            self.save_now(current);
+        } else {
+            ctx.request_repaint_after(due - Instant::now());
+        }
+    }
+
+    fn save_now(&mut self, current: Settings) {
+        if let Some(dir) = &self.settings_dir {
+            if let Err(e) = settings::save(dir, &current) {
+                eprintln!("could not save settings to {}: {e}", dir.display());
+            }
+        }
+        self.saved = current;
+        self.save_due = None;
     }
 
     fn anim_duration(&self) -> Duration {
@@ -679,7 +756,7 @@ impl SolitaireApp {
         let a = self.board_area;
         let (fx, fy) = (self.rng.below(1000) as f32 / 1000.0, self.rng.below(1000) as f32 / 1000.0);
         let impact = pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.35 * fy));
-        let crack = Crack::new(self.rng.next_u64(), self.card_w);
+        let crack = Crack::new(self.rng.next_u64(), fit_card_width(self.card_w, self.board_area));
 
         let (tx, rx) = mpsc::channel();
         let dealt = Board::deal(self.game.seed);
@@ -811,7 +888,7 @@ impl SolitaireApp {
             self.celebration = None;
             return;
         }
-        let px = (self.card_w * ctx.pixels_per_point()).round() as u32;
+        let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
         let textures = &mut self.textures;
         if active.overlay {
             let bounds = active.sim_bounds();
@@ -1019,7 +1096,7 @@ impl SolitaireApp {
 
         let painter = ui.painter_at(area);
         self.paint_background(&painter, &ctx, area);
-        let px = (self.card_w * ctx.pixels_per_point()).round() as u32;
+        let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
         self.paint(&painter, &ctx, px, pointer);
         self.paint_hint_note(&painter, area);
     }
@@ -1219,7 +1296,11 @@ impl SolitaireApp {
 
     /// Covers `area` with the table background, one texel per screen pixel.
     fn paint_background(&mut self, painter: &egui::Painter, ctx: &egui::Context, area: Rect) {
-        let tex = self.bg_texture(ctx, self.background);
+        let bg = match self.table {
+            Table::Builtin(bg) => bg,
+            Table::Picture => Background::GreenFelt, // Pictures arrive in the next step.
+        };
+        let tex = self.bg_texture(ctx, bg);
         let tile = backgrounds::TILE as f32 / ctx.pixels_per_point();
         let uv = Rect::from_min_size(pos2(0.0, 0.0), area.size() / tile);
         let mut mesh = egui::epaint::Mesh::with_texture(tex);
@@ -1273,13 +1354,13 @@ impl SolitaireApp {
                     .uv(Rect::from_min_max(pos2(0.0, 0.0), pos2(0.6, 0.4)))
                     .corner_radius(4.0)
                     .sense(Sense::click());
-                let clicked = pick(ui, self.background == bg, &mut |ui| {
+                let clicked = pick(ui, self.table == Table::Builtin(bg), &mut |ui| {
                     let hit = ui.add(swatch.clone()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
                     ui.small(bg.name());
                     hit
                 });
                 if clicked {
-                    self.background = bg;
+                    self.table = Table::Builtin(bg);
                 }
             }
         });
@@ -1362,6 +1443,7 @@ impl eframe::App for SolitaireApp {
             self.rage_quit();
         }
         self.rage_step(ctx);
+        self.autosave(ctx);
         if self.demo_hint && self.board_area.is_positive() {
             self.demo_hint = false;
             self.request_hint();
@@ -1383,6 +1465,13 @@ impl eframe::App for SolitaireApp {
         }
         if self.timer.running() {
             ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    fn on_exit(&mut self) {
+        let current = self.current_settings();
+        if current != self.saved {
+            self.save_now(current);
         }
     }
 

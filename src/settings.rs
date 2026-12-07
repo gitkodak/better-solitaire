@@ -1,0 +1,280 @@
+//! Remembered settings: a small `key = value` text file in the platform's
+//! settings folder. Unknown keys and bad values are ignored (falling back to
+//! defaults), so an old or hand-edited file can never stop the game starting.
+
+use std::path::{Path, PathBuf};
+
+use crate::art::{Back, Deck};
+use crate::backgrounds::Background;
+use crate::game::DrawMode;
+
+/// How a custom picture covers the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureMode {
+    /// Fill the table exactly, even if the picture gets distorted.
+    Stretch,
+    /// Fill the table keeping the picture's shape, cropping what spills over.
+    Fill,
+    /// Repeat the picture at its own size.
+    Tile,
+}
+
+impl PictureMode {
+    pub const ALL: [PictureMode; 3] = [PictureMode::Stretch, PictureMode::Fill, PictureMode::Tile];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PictureMode::Stretch => "Stretch",
+            PictureMode::Fill => "Fill",
+            PictureMode::Tile => "Tile",
+        }
+    }
+}
+
+/// What covers the table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Table {
+    Builtin(Background),
+    /// The player's own picture (see `Settings::picture`).
+    Picture,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub draw_mode: DrawMode,
+    pub card_w: f32,
+    pub anim_ms: f32,
+    pub celebrate_outside: bool,
+    pub deck: Deck,
+    pub back: Back,
+    pub table: Table,
+    /// The player's picture, copied into the settings folder.
+    pub picture: Option<PathBuf>,
+    pub picture_mode: PictureMode,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            draw_mode: DrawMode::One,
+            card_w: 100.0,
+            anim_ms: 180.0,
+            celebrate_outside: true,
+            deck: Deck::Classic,
+            back: Back::BlueLattice,
+            table: Table::Builtin(Background::GreenFelt),
+            picture: None,
+            picture_mode: PictureMode::Fill,
+        }
+    }
+}
+
+// Stable names for the file. Never derive these from Debug: renaming an enum
+// variant must not silently reset everyone's choice.
+const DECKS: [(Deck, &str); 2] = [(Deck::Classic, "classic"), (Deck::LargePrint, "large-print")];
+const BACKS: [(Back, &str); 6] = [
+    (Back::BlueLattice, "blue-lattice"),
+    (Back::RedLattice, "red-lattice"),
+    (Back::GreenDots, "green-dots"),
+    (Back::CharcoalWaves, "charcoal-waves"),
+    (Back::PurpleStripes, "purple-stripes"),
+    (Back::GoldChecks, "gold-checks"),
+];
+const BACKGROUNDS: [(Background, &str); 6] = [
+    (Background::GreenFelt, "green-felt"),
+    (Background::BlueFelt, "blue-felt"),
+    (Background::RedFelt, "red-felt"),
+    (Background::Wood, "wood"),
+    (Background::Slate, "slate"),
+    (Background::Casino, "casino"),
+];
+const MODES: [(PictureMode, &str); 3] =
+    [(PictureMode::Stretch, "stretch"), (PictureMode::Fill, "fill"), (PictureMode::Tile, "tile")];
+
+fn name_of<T: PartialEq + Copy>(table: &[(T, &'static str)], v: T) -> &'static str {
+    table.iter().find(|(t, _)| *t == v).map(|(_, n)| *n).expect("every variant is named")
+}
+
+fn parse_name<T: Copy>(table: &[(T, &'static str)], s: &str) -> Option<T> {
+    table.iter().find(|(_, n)| *n == s).map(|(t, _)| *t)
+}
+
+impl Settings {
+    pub fn to_text(&self) -> String {
+        let table = match self.table {
+            Table::Builtin(bg) => name_of(&BACKGROUNDS, bg),
+            Table::Picture => "picture",
+        };
+        let mut out = format!(
+            "# Better Solitaire settings\n\
+             draw = {}\n\
+             card_width = {}\n\
+             animation_ms = {}\n\
+             celebrate_outside = {}\n\
+             deck = {}\n\
+             back = {}\n\
+             table = {table}\n\
+             picture_mode = {}\n",
+            if self.draw_mode == DrawMode::Three { 3 } else { 1 },
+            self.card_w,
+            self.anim_ms,
+            self.celebrate_outside,
+            name_of(&DECKS, self.deck),
+            name_of(&BACKS, self.back),
+            name_of(&MODES, self.picture_mode),
+        );
+        if let Some(p) = &self.picture {
+            out.push_str(&format!("picture = {}\n", p.display()));
+        }
+        out
+    }
+
+    pub fn from_text(text: &str) -> Settings {
+        let mut s = Settings::default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let (key, value) = (key.trim(), value.trim());
+            match key {
+                "draw" => match value {
+                    "1" => s.draw_mode = DrawMode::One,
+                    "3" => s.draw_mode = DrawMode::Three,
+                    _ => {}
+                },
+                "card_width" => {
+                    if let Ok(v) = value.parse::<f32>() {
+                        if v.is_finite() {
+                            s.card_w = v.clamp(30.0, 400.0);
+                        }
+                    }
+                }
+                "animation_ms" => {
+                    if let Ok(v) = value.parse::<f32>() {
+                        if v.is_finite() {
+                            s.anim_ms = v.clamp(0.0, 2000.0);
+                        }
+                    }
+                }
+                "celebrate_outside" => {
+                    if let Ok(v) = value.parse() {
+                        s.celebrate_outside = v;
+                    }
+                }
+                "deck" => s.deck = parse_name(&DECKS, value).unwrap_or(s.deck),
+                "back" => s.back = parse_name(&BACKS, value).unwrap_or(s.back),
+                "table" => {
+                    if value == "picture" {
+                        s.table = Table::Picture;
+                    } else if let Some(bg) = parse_name(&BACKGROUNDS, value) {
+                        s.table = Table::Builtin(bg);
+                    }
+                }
+                "picture_mode" => s.picture_mode = parse_name(&MODES, value).unwrap_or(s.picture_mode),
+                "picture" if !value.is_empty() => s.picture = Some(PathBuf::from(value)),
+                _ => {}
+            }
+        }
+        // A picture table with no picture falls back to the default table.
+        if s.table == Table::Picture && s.picture.is_none() {
+            s.table = Settings::default().table;
+        }
+        s
+    }
+}
+
+/// Where settings (and the player's picture) live:
+/// macOS `~/Library/Application Support/Better Solitaire`,
+/// Windows `%APPDATA%\Better Solitaire`,
+/// Linux `$XDG_CONFIG_HOME/better-solitaire` (or `~/.config/...`).
+/// `BETTER_SOLITAIRE_CONFIG_DIR` overrides it.
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BETTER_SOLITAIRE_CONFIG_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        Some(home()?.join("Library/Application Support/Better Solitaire"))
+    } else if cfg!(target_os = "windows") {
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Better Solitaire"))
+    } else {
+        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(home()?.join(".config")))?;
+        Some(base.join("better-solitaire"))
+    }
+}
+
+pub fn load(dir: &Path) -> Settings {
+    std::fs::read_to_string(dir.join("settings.txt"))
+        .map(|t| Settings::from_text(&t))
+        .unwrap_or_default()
+}
+
+/// Writes to a temporary file and renames it over the old one, so a crash
+/// mid-write never leaves a half-written settings file.
+pub fn save(dir: &Path, settings: &Settings) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join("settings.txt.tmp");
+    std::fs::write(&tmp, settings.to_text())?;
+    std::fs::rename(tmp, dir.join("settings.txt"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_choice() -> Settings {
+        Settings {
+            draw_mode: DrawMode::Three,
+            card_w: 137.5,
+            anim_ms: 0.0,
+            celebrate_outside: false,
+            deck: Deck::LargePrint,
+            back: Back::GoldChecks,
+            table: Table::Picture,
+            picture: Some(PathBuf::from("/tmp/some dir/my pic.png")),
+            picture_mode: PictureMode::Tile,
+        }
+    }
+
+    #[test]
+    fn round_trips() {
+        let s = every_choice();
+        assert_eq!(Settings::from_text(&s.to_text()), s);
+        assert_eq!(Settings::from_text(&Settings::default().to_text()), Settings::default());
+    }
+
+    #[test]
+    fn every_variant_has_a_unique_name() {
+        let names: Vec<&str> = DECKS.iter().map(|x| x.1).chain(BACKS.iter().map(|x| x.1)).chain(BACKGROUNDS.iter().map(|x| x.1)).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len());
+        for d in Deck::ALL {
+            assert_eq!(parse_name(&DECKS, name_of(&DECKS, d)), Some(d));
+        }
+        for b in Back::ALL {
+            assert_eq!(parse_name(&BACKS, name_of(&BACKS, b)), Some(b));
+        }
+        for b in Background::ALL {
+            assert_eq!(parse_name(&BACKGROUNDS, name_of(&BACKGROUNDS, b)), Some(b));
+        }
+    }
+
+    #[test]
+    fn garbage_falls_back_to_defaults() {
+        let s = Settings::from_text("draw = 7\ncard_width = huge\nanimation_ms = NaN\ndeck = plaid\nnonsense\n=\nfuture_key = 1\ntable = picture\n");
+        assert_eq!(s, Settings::default());
+        let s = Settings::from_text("card_width = 99999");
+        assert_eq!(s.card_w, 400.0, "clamped");
+    }
+
+    #[test]
+    fn saves_and_loads_from_a_folder() {
+        let dir = std::env::temp_dir().join(format!("bs-settings-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(load(&dir), Settings::default(), "missing file means defaults");
+        save(&dir, &every_choice()).unwrap();
+        assert_eq!(load(&dir), every_choice());
+        assert!(!dir.join("settings.txt.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

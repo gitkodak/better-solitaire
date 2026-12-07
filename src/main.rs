@@ -9,6 +9,7 @@ mod help;
 mod rage;
 mod render;
 mod scoring;
+mod settings;
 mod solver;
 
 use eframe::egui;
