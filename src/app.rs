@@ -2128,7 +2128,7 @@ impl SolitaireApp {
         };
 
         ui.label(egui::RichText::new("Cards").strong());
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for deck in art::Deck::ALL {
                 let mut ids = Vec::new();
                 for (r, s) in [(13, Suit::Hearts), (10, Suit::Spades)] {

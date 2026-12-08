@@ -24,8 +24,9 @@
 - Help (HELP.md, compiled in) and About (version, git build, build date,
   platform); native macOS menu bar (app menu, Window, Help), in-window Help
   menu elsewhere; F1 opens help
-- Card faces (Classic, Large print) and six card backs; six built-in table
-  backgrounds generated in code as seamless tiles; Appearance window
+- Card faces (Classic, Large print, High contrast, Minimal) and six card
+  backs; six built-in table backgrounds generated in code as seamless
+  tiles; Appearance window
 - Bright red for red suits; decks stay two-colour (colour-blind friendly;
   no four-colour decks, by request)
 - macOS menu bar: Settings (Cmd+,), Game and View menus
@@ -77,8 +78,5 @@
 
 ## Look and feel (still to do)
 
-- **High-contrast card face**: a third deck for maximum legibility, e.g.
-  pure black and a brighter red on white, heavier strokes and indexes, no
-  tinted court-card panels or gold detailing competing with the symbols
-- More decks (e.g. minimal) and support for replaceable card art
+- Support for replaceable card art (loading a deck of SVG files)
 - Never a four-colour deck: the user is colour-blind and finds it harder

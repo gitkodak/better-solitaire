@@ -188,6 +188,11 @@ Choose the card faces, the card back, and the table:
 - **Classic**: the standard look.
 - **Large print**: big corner numbers with the suit beside them, easy to read
   when cards are small or tightly stacked.
+- **High contrast**: pure black and a brighter red on plain white, heavy
+  numbers, a black edge, and no tints or gold. Every deck sticks to two
+  colors, red and black.
+- **Minimal**: a big number and suit in the corner and one large suit symbol
+  in the middle.
 - **Card backs**: six colors and patterns.
 - **Table**: green, blue or red felt, wood, slate, or a casino pattern.
 - **Your own picture**: click **Choose a picture...** in Appearance, or drop

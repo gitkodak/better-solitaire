@@ -83,7 +83,12 @@ impl Default for Settings {
 
 // Stable names for the file. Never derive these from Debug: renaming an enum
 // variant must not silently reset everyone's choice.
-const DECKS: [(Deck, &str); 2] = [(Deck::Classic, "classic"), (Deck::LargePrint, "large-print")];
+const DECKS: [(Deck, &str); 4] = [
+    (Deck::Classic, "classic"),
+    (Deck::LargePrint, "large-print"),
+    (Deck::HighContrast, "high-contrast"),
+    (Deck::Minimal, "minimal"),
+];
 const BACKS: [(Back, &str); 6] = [
     (Back::BlueLattice, "blue-lattice"),
     (Back::RedLattice, "red-lattice"),
@@ -267,7 +272,7 @@ mod tests {
             midgame_trash: true,
             rage_bag: vec![RageStyle::Cat, RageStyle::Punch],
             rage_last: Some(RageStyle::Wind),
-            deck: Deck::LargePrint,
+            deck: Deck::HighContrast,
             back: Back::GoldChecks,
             table: Table::Picture,
             picture: Some(PathBuf::from("/tmp/some dir/my pic.png")),

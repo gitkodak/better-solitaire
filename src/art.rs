@@ -11,12 +11,18 @@ pub const CARD_W: f32 = 250.0;
 pub const CARD_H: f32 = 350.0;
 
 const FONT: &str = "Georgia, 'Times New Roman', 'DejaVu Serif', 'Liberation Serif', serif";
+const SANS: &str = "Arial, Helvetica, 'DejaVu Sans', 'Liberation Sans', sans-serif";
 /// Bright, slightly orange red: it keeps its contrast against black for
 /// colour-blind players (about 40% more than a typical dark card red under
 /// simulated protanopia). Decks stay two-colour on purpose.
 const RED: &str = "#f23a1d";
 const BLACK: &str = "#1b1b1b";
 const GOLD: &str = "#d4a72c";
+/// High contrast: pure black, and a red pushed further from black (about
+/// 6:1 against black, 4:1 under simulated protanopia, versus 5.4 and 3.7
+/// for `RED`) while staying readable on white.
+const HC_RED: &str = "#ff4400";
+const HC_BLACK: &str = "#000000";
 
 /// Card face designs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,16 +31,36 @@ pub enum Deck {
     /// Big corner index with the suit beside it, readable at small sizes
     /// and in tight fans; smaller centre art.
     LargePrint,
+    /// Maximum legibility: pure white and black, a brighter red, heavy
+    /// sans-serif indexes, a black edge, and no tint or gold anywhere.
+    HighContrast,
+    /// Big rank and suit in the corner, one large suit symbol in the middle.
+    Minimal,
 }
 
 impl Deck {
-    pub const ALL: [Deck; 2] = [Deck::Classic, Deck::LargePrint];
+    pub const ALL: [Deck; 4] = [Deck::Classic, Deck::LargePrint, Deck::HighContrast, Deck::Minimal];
 
     pub fn name(self) -> &'static str {
         match self {
             Deck::Classic => "Classic",
             Deck::LargePrint => "Large print",
+            Deck::HighContrast => "High contrast",
+            Deck::Minimal => "Minimal",
         }
+    }
+
+    /// The red and black this deck prints with.
+    fn inks(self) -> (&'static str, &'static str) {
+        match self {
+            Deck::HighContrast => (HC_RED, HC_BLACK),
+            _ => (RED, BLACK),
+        }
+    }
+
+    fn ink(self, s: Suit) -> &'static str {
+        let (red, black) = self.inks();
+        if s.is_red() { red } else { black }
     }
 }
 
@@ -92,10 +118,6 @@ impl Back {
     }
 }
 
-fn ink(s: Suit) -> &'static str {
-    if s.is_red() { RED } else { BLACK }
-}
-
 /// Suit symbol drawn as paths in a 100 x 100 box (no font needed).
 fn suit_shape(s: Suit) -> &'static str {
     match s {
@@ -112,33 +134,61 @@ fn suit_shape(s: Suit) -> &'static str {
     }
 }
 
-fn pip(s: Suit, cx: f32, cy: f32, size: f32, flip: bool) -> String {
+fn pip(d: Deck, s: Suit, cx: f32, cy: f32, size: f32, flip: bool) -> String {
     let k = size / 100.0;
     let rot = if flip { 180 } else { 0 };
     format!(
         r#"<g transform="translate({cx} {cy}) rotate({rot}) scale({k}) translate(-50 -50)" fill="{}">{}</g>"#,
-        ink(s),
+        d.ink(s),
         suit_shape(s)
     )
 }
 
 fn corner_index(rank: u8, s: Suit) -> String {
+    let d = Deck::Classic;
     let (size, spacing) = if rank == 10 { (40, -4) } else { (48, 0) };
     format!(
         r#"<text x="30" y="56" font-family="{FONT}" font-size="{size}" font-weight="bold" text-anchor="middle" letter-spacing="{spacing}" fill="{}">{}</text>{}"#,
-        ink(s),
+        d.ink(s),
         rank_label(rank),
-        pip(s, 30.0, 79.0, 28.0, false)
+        pip(d, s, 30.0, 79.0, 28.0, false)
     )
 }
 
 fn corner_index_large(rank: u8, s: Suit) -> String {
+    let d = Deck::LargePrint;
     let (size, spacing, pip_x) = if rank == 10 { (58, -7, 104.0) } else { (72, 0, 96.0) };
     format!(
         r#"<text x="44" y="72" font-family="{FONT}" font-size="{size}" font-weight="bold" text-anchor="middle" letter-spacing="{spacing}" fill="{}">{}</text>{}"#,
-        ink(s),
+        d.ink(s),
         rank_label(rank),
-        pip(s, pip_x, 36.0, 34.0, false)
+        pip(d, s, pip_x, 36.0, 34.0, false)
+    )
+}
+
+/// Large-print geometry in a heavy sans-serif, thickened further with a
+/// stroke in the same ink so the strokes survive small card sizes.
+fn corner_index_hc(rank: u8, s: Suit) -> String {
+    let d = Deck::HighContrast;
+    let (size, spacing, x, pip_x) = if rank == 10 { (60, -6, 46, 106.0) } else { (74, 0, 42, 98.0) };
+    let ink = d.ink(s);
+    format!(
+        r#"<text x="{x}" y="72" font-family="{SANS}" font-size="{size}" font-weight="bold" text-anchor="middle" letter-spacing="{spacing}" fill="{ink}" stroke="{ink}" stroke-width="2.5" stroke-linejoin="round">{}</text>{}"#,
+        rank_label(rank),
+        pip(d, s, pip_x, 38.0, 38.0, false)
+    )
+}
+
+/// A big rank with the suit beside it, both within the strip that stays
+/// visible when cards are fanned down a column.
+fn corner_index_minimal(rank: u8, s: Suit) -> String {
+    let d = Deck::Minimal;
+    let (size, spacing, x, pip_x) = if rank == 10 { (60, -6, 46, 106.0) } else { (74, 0, 42, 98.0) };
+    format!(
+        r#"<text x="{x}" y="72" font-family="{SANS}" font-size="{size}" font-weight="bold" text-anchor="middle" letter-spacing="{spacing}" fill="{}">{}</text>{}"#,
+        d.ink(s),
+        rank_label(rank),
+        pip(d, s, pip_x, 38.0, 38.0, false)
     )
 }
 
@@ -171,25 +221,25 @@ fn pip_layout(rank: u8) -> &'static [(u8, f32)] {
     }
 }
 
-fn pips(rank: u8, s: Suit) -> String {
+fn pips(d: Deck, rank: u8, s: Suit) -> String {
     const COLS: [f32; 3] = [85.0, 125.0, 165.0];
     const TOP: f32 = 74.0;
     const SPAN: f32 = 202.0;
     pip_layout(rank)
         .iter()
-        .map(|&(col, f)| pip(s, COLS[col as usize], TOP + f * SPAN, 44.0, f > 0.5))
+        .map(|&(col, f)| pip(d, s, COLS[col as usize], TOP + f * SPAN, 44.0, f > 0.5))
         .collect()
 }
 
-fn ace(s: Suit) -> String {
+fn ace(d: Deck, s: Suit) -> String {
     let size = if s == Suit::Spades { 140.0 } else { 120.0 };
     let mut out = String::new();
-    if s == Suit::Spades {
+    if s == Suit::Spades && d != Deck::HighContrast {
         out.push_str(&format!(
             r#"<circle cx="125" cy="175" r="82" fill="none" stroke="{GOLD}" stroke-width="3"/>"#
         ));
     }
-    out.push_str(&pip(s, 125.0, 175.0, size, false));
+    out.push_str(&pip(d, s, 125.0, 175.0, size, false));
     out
 }
 
@@ -211,15 +261,29 @@ fn emblem(rank: u8) -> &'static str {
     }
 }
 
-fn court(rank: u8, s: Suit) -> String {
-    let ink = ink(s);
+fn court(d: Deck, rank: u8, s: Suit) -> String {
+    let ink = d.ink(s);
+    if d == Deck::HighContrast {
+        // Solid emblem and a heavy letter on plain white: nothing competes
+        // with the ink.
+        let half = format!(
+            r#"<g transform="translate(85 64) scale(0.8)" fill="{ink}">{emblem}</g><text x="125" y="168" font-family="{SANS}" font-size="66" font-weight="bold" text-anchor="middle" fill="{ink}" stroke="{ink}" stroke-width="2" stroke-linejoin="round">{label}</text>{left}{right}"#,
+            emblem = emblem(rank),
+            label = rank_label(rank),
+            left = pip(d, s, 80.0, 146.0, 26.0, false),
+            right = pip(d, s, 170.0, 146.0, 26.0, false),
+        );
+        return format!(
+            r#"<rect x="58" y="44" width="134" height="262" rx="8" fill="none" stroke="{ink}" stroke-width="5"/>{half}<g transform="rotate(180 125 175)">{half}</g><line x1="62" y1="175" x2="188" y2="175" stroke="{ink}" stroke-width="3"/>"#
+        );
+    }
     let tint = if s.is_red() { "#fdecea" } else { "#e9eef6" };
     let half = format!(
         r#"<g transform="translate(85 62) scale(0.8)" fill="{GOLD}" stroke="{ink}" stroke-width="2.5" stroke-linejoin="round">{emblem}</g><text x="125" y="166" font-family="{FONT}" font-size="64" font-weight="bold" text-anchor="middle" fill="{ink}">{label}</text>{left}{right}"#,
         emblem = emblem(rank),
         label = rank_label(rank),
-        left = pip(s, 84.0, 146.0, 22.0, false),
-        right = pip(s, 166.0, 146.0, 22.0, false),
+        left = pip(d, s, 84.0, 146.0, 22.0, false),
+        right = pip(d, s, 166.0, 146.0, 22.0, false),
     );
     format!(
         r#"<rect x="58" y="44" width="134" height="262" rx="8" fill="{tint}" stroke="{ink}" stroke-width="3"/><rect x="64" y="50" width="122" height="250" rx="5" fill="none" stroke="{GOLD}" stroke-width="2"/>{half}<g transform="rotate(180 125 175)">{half}</g><line x1="64" y1="175" x2="186" y2="175" stroke="{GOLD}" stroke-width="2"/>"#
@@ -236,20 +300,28 @@ pub fn card_svg(rank: u8, s: Suit, deck: Deck) -> String {
     let corner = match deck {
         Deck::Classic => corner_index(rank, s),
         Deck::LargePrint => corner_index_large(rank, s),
+        Deck::HighContrast => corner_index_hc(rank, s),
+        Deck::Minimal => corner_index_minimal(rank, s),
     };
-    let mut center = match rank {
-        1 => ace(s),
-        2..=10 => pips(rank, s),
-        _ => court(rank, s),
+    let mut center = match (deck, rank) {
+        // One big symbol, low enough to clear the corner.
+        (Deck::Minimal, _) => pip(deck, s, 125.0, 210.0, 130.0, false),
+        (_, 1) => ace(deck, s),
+        (_, 2..=10) => pips(deck, rank, s),
+        _ => court(deck, rank, s),
     };
-    if deck == Deck::LargePrint {
+    if matches!(deck, Deck::LargePrint | Deck::HighContrast) {
         // Shrink the centre art to clear the big corner indexes.
         let k = if rank == 1 { 0.8 } else { 0.72 };
         center = format!(r#"<g transform="translate(125 175) scale({k}) translate(-125 -175)">{center}</g>"#);
     }
-    wrap(&format!(
-        r##"<rect x="1.5" y="1.5" width="247" height="347" rx="16" fill="#fffdf7" stroke="#a8a395" stroke-width="3"/>{corner}<g transform="rotate(180 125 175)">{corner}</g>{center}"##
-    ))
+    // Minimal keeps only the top-left corner; the rest are mirrored.
+    let mirrored = if deck == Deck::Minimal { String::new() } else { format!(r#"<g transform="rotate(180 125 175)">{corner}</g>"#) };
+    let edge = match deck {
+        Deck::HighContrast => r##"<rect x="2.5" y="2.5" width="245" height="345" rx="16" fill="#ffffff" stroke="#000000" stroke-width="5"/>"##,
+        _ => r##"<rect x="1.5" y="1.5" width="247" height="347" rx="16" fill="#fffdf7" stroke="#a8a395" stroke-width="3"/>"##,
+    };
+    wrap(&format!("{edge}{corner}{mirrored}{center}"))
 }
 
 fn pattern_tile(p: Pattern, base: &str, line: &str, accent: &str) -> String {
