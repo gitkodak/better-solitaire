@@ -1347,6 +1347,62 @@ pub fn paint_puddle(painter: &egui::Painter, card_w: f32, spot: Pos2, dir: f32, 
     painter.add(Shape::convex_polygon(ellipse(p + vec2(-card_w * 0.3, -card_w * 0.1), card_w * 0.3 * grow, card_w * 0.08 * grow, 0.0), Color32::from_rgba_unmultiplied(255, 250, 210, 120), Stroke::NONE));
 }
 
+/// How the dog is holding itself.
+#[derive(Clone, Copy, Default)]
+pub struct DogPose {
+    /// Running stride, -1 to 1 (0 standing).
+    pub gallop: f32,
+    /// Tail angle offset.
+    pub wag: f32,
+    /// Head down to the ground, 0 to 1.
+    pub sniff: f32,
+    /// Near hind leg raised, 0 to 1.
+    pub lift: f32,
+    pub tongue: bool,
+}
+
+/// Draws the dog with its body centred at `body`, facing `facing` (-1
+/// left, +1 right). Returns where its mouth is (for carrying things).
+pub fn draw_dog(painter: &egui::Painter, body: Pos2, card_w: f32, facing: f32, pose: DogPose) -> Pos2 {
+    let u = card_w * 0.85;
+    let body = body - vec2(0.0, pose.gallop.abs() * u * 0.12);
+    let stroke = Stroke::new(2.0, DOG_DARK);
+    let (rx, ry) = (u * 1.2, u * 0.55);
+    let tail_base = body + vec2(-facing * rx * 0.9, -ry * 0.3);
+    let tail_tip = tail_base + Rot2::from_angle(-facing * (0.6 + pose.wag)) * vec2(-facing * u * 0.9, -u * 0.3);
+    painter.line_segment([tail_base, tail_tip], Stroke::new(u * 0.16, DOG_FUR));
+    // Legs: front pair and back pair; the near back leg lifts.
+    let foot_y = body.y + ry + u * 0.7;
+    for (n, k) in [0.7f32, 0.45, -0.55, -0.8].into_iter().enumerate() {
+        let top = body + vec2(facing * k * rx, ry * 0.5);
+        let swing = pose.gallop * if n % 2 == 0 { 1.0 } else { -1.0 } * u * 0.3;
+        let mut foot = pos2(top.x + swing, foot_y);
+        if n == 3 && pose.lift > 0.0 {
+            // Up and out to the back.
+            foot = top + Rot2::from_angle(facing * pose.lift * 1.9) * (foot - top);
+        }
+        painter.line_segment([top, foot], Stroke::new(u * 0.22, if n % 2 == 1 { DOG_DARK } else { DOG_FUR }));
+        painter.circle_filled(foot, u * 0.12, DOG_DARK);
+    }
+    painter.add(Shape::convex_polygon(ellipse(body, rx, ry, 0.0), DOG_FUR, stroke));
+    // A patch on the back.
+    painter.add(Shape::convex_polygon(ellipse(body + vec2(-facing * rx * 0.2, -ry * 0.3), rx * 0.35, ry * 0.4, 0.0), DOG_DARK, Stroke::NONE));
+    // Head: down while sniffing, otherwise up and happy.
+    let head = body + vec2(facing * rx * 1.05, -ry * (0.9 - 1.1 * pose.sniff));
+    painter.circle(head, u * 0.45, DOG_FUR, stroke);
+    let snout = head + vec2(facing * u * 0.45, u * 0.12);
+    painter.add(Shape::convex_polygon(ellipse(snout, u * 0.3, u * 0.2, 0.0), DOG_FUR, stroke));
+    painter.circle_filled(snout + vec2(facing * u * 0.27, -u * 0.04), u * 0.09, Color32::BLACK);
+    painter.circle_filled(head + vec2(facing * u * 0.15, -u * 0.12), u * 0.07, Color32::BLACK);
+    // Floppy ear, flapping when running.
+    let ear = head + vec2(-facing * u * 0.15, u * 0.05);
+    painter.add(Shape::convex_polygon(ellipse(ear + vec2(0.0, u * 0.25), u * 0.16, u * 0.32, -facing * (0.3 + pose.gallop * 0.5)), DOG_DARK, Stroke::NONE));
+    if pose.tongue {
+        painter.add(Shape::convex_polygon(ellipse(snout + vec2(facing * u * 0.05, u * 0.22), u * 0.08, u * 0.14, 0.0), Color32::from_rgb(230, 110, 130), Stroke::NONE));
+    }
+    snout + vec2(facing * u * 0.2, u * 0.15)
+}
+
 pub fn paint_dog(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, dir: f32, t: f32) -> bool {
     let u = card_w * 0.85;
     if t > DOG_DONE {
@@ -1357,51 +1413,17 @@ pub fn paint_dog(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, d
         return true; // Off screen, turning round.
     }
     let gallop = if moving { (t * if t < DOG_RUN { 22.0 } else { 14.0 }).sin() } else { 0.0 };
+    let pose = DogPose {
+        gallop,
+        // Faster wagging when it's pleased with itself.
+        wag: (t * if t > DOG_DRY { 26.0 } else { 16.0 }).sin() * 0.5,
+        sniff: if (DOG_ARRIVE..DOG_LIFT).contains(&t) { ((t - DOG_ARRIVE) * 12.0).sin().abs() } else { 0.0 },
+        lift: smoothstep((t - DOG_LIFT) / 0.2) * (1.0 - smoothstep((t - DOG_DRY) / 0.2)),
+        tongue: t > DOG_DRY && t < DOG_TROT + 0.6,
+    };
+    draw_dog(painter, body, card_w, facing, pose);
     let body = body - vec2(0.0, gallop.abs() * u * 0.12);
-    let stroke = Stroke::new(2.0, DOG_DARK);
     let (rx, ry) = (u * 1.2, u * 0.55);
-    let lift = smoothstep((t - DOG_LIFT) / 0.2) * (1.0 - smoothstep((t - DOG_DRY) / 0.2));
-    let sniff = if (DOG_ARRIVE..DOG_LIFT).contains(&t) { ((t - DOG_ARRIVE) * 12.0).sin().abs() } else { 0.0 };
-
-    // Tail: wagging, faster when it's pleased with itself.
-    let wag = (t * if t > DOG_DRY { 26.0 } else { 16.0 }).sin() * 0.5;
-    let tail_base = body + vec2(-facing * rx * 0.9, -ry * 0.3);
-    let tail_tip = tail_base + Rot2::from_angle(-facing * (0.6 + wag)) * vec2(-facing * u * 0.9, -u * 0.3);
-    painter.line_segment([tail_base, tail_tip], Stroke::new(u * 0.16, DOG_FUR));
-
-    // Legs: front pair and back pair; the near back leg lifts.
-    let foot_y = body.y + ry + u * 0.7;
-    for (n, k) in [0.7f32, 0.45, -0.55, -0.8].into_iter().enumerate() {
-        let top = body + vec2(facing * k * rx, ry * 0.5);
-        let swing = gallop * if n % 2 == 0 { 1.0 } else { -1.0 } * u * 0.3;
-        let mut foot = pos2(top.x + swing, foot_y);
-        if n == 3 && lift > 0.0 {
-            // Up and out to the back.
-            let a = lift * 1.9;
-            foot = top + Rot2::from_angle(facing * a) * (foot - top);
-        }
-        painter.line_segment([top, foot], Stroke::new(u * 0.22, if n % 2 == 1 { DOG_DARK } else { DOG_FUR }));
-        painter.circle_filled(foot, u * 0.12, DOG_DARK);
-    }
-    painter.add(Shape::convex_polygon(ellipse(body, rx, ry, 0.0), DOG_FUR, stroke));
-    // A patch on the back.
-    painter.add(Shape::convex_polygon(ellipse(body + vec2(-facing * rx * 0.2, -ry * 0.3), rx * 0.35, ry * 0.4, 0.0), DOG_DARK, Stroke::NONE));
-
-    // Head: down while sniffing, otherwise up and happy.
-    let head = body + vec2(facing * rx * 1.05, -ry * (0.9 - 1.1 * sniff));
-    painter.circle(head, u * 0.45, DOG_FUR, stroke);
-    let snout = head + vec2(facing * u * 0.45, u * 0.12);
-    painter.add(Shape::convex_polygon(ellipse(snout, u * 0.3, u * 0.2, 0.0), DOG_FUR, stroke));
-    painter.circle_filled(snout + vec2(facing * u * 0.27, -u * 0.04), u * 0.09, Color32::BLACK);
-    painter.circle_filled(head + vec2(facing * u * 0.15, -u * 0.12), u * 0.07, Color32::BLACK);
-    // Floppy ear, flapping when running.
-    let flap = if moving { gallop * 0.5 } else { 0.0 };
-    let ear = head + vec2(-facing * u * 0.15, u * 0.05);
-    painter.add(Shape::convex_polygon(ellipse(ear + vec2(0.0, u * 0.25), u * 0.16, u * 0.32, -facing * (0.3 + flap)), DOG_DARK, Stroke::NONE));
-    if t > DOG_DRY && t < DOG_TROT + 0.6 {
-        // Tongue out.
-        painter.add(Shape::convex_polygon(ellipse(snout + vec2(facing * u * 0.05, u * 0.22), u * 0.08, u * 0.14, 0.0), Color32::from_rgb(230, 110, 130), Stroke::NONE));
-    }
 
     // The stream, arcing down behind it.
     if (DOG_PEE..DOG_DRY).contains(&t) {

@@ -227,10 +227,13 @@ Records, and Help.
 - **Card animation speed**: from slow to instant.
 - **Dealing**: how a new game is dealt. **Surprise me** (the starting
   choice) picks a different way each game; or always use one: **Classic**
-  (straight from the deck), **Dealer's hands** (a pair of hands pitches each
-  card), **UFO** (a flying saucer beams each card down), or **52-card
-  pickup** (the whole deck goes up in the air and every card lands exactly
-  where it belongs). Instant animation speed skips the show.
+  (straight from the deck), **Dealer's hands**, **UFO** (beamed down),
+  **52-card pickup** (the whole deck goes up and every card lands exactly
+  where it belongs), **The dog fetches them**, **Magician** (a tap of the
+  wand and a puff of smoke), **Card cannon**, **Raining cards**, **Reverse
+  tornado**, **Croupier's rake**, **Carrier pigeons**, or **Card shark** (a
+  flourish, then each card spun into place). Instant animation speed skips
+  the show.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table
   to skip the celebration.
