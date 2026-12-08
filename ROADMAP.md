@@ -33,6 +33,9 @@
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
 - Cards shrink to fit the window when the chosen size would overflow
+- **Rage quit wind-up**: before every style, the table shakes harder and
+  harder while the whole window turns red; the red drains away just before
+  the style plays
 - **Rage quit styles**: punch (crack, blast), arm sweep (cards go as the arm
   reaches them), kick (table jumps, cards fly up), table flip (felt turns
   over to its wooden underside), karate chop (table splits, halves part),

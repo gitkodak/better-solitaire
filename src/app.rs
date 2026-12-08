@@ -47,6 +47,12 @@ const RAGE_LAUNCH: Duration = Duration::from_millis(120);
 const RAGE_SHAKE: Duration = Duration::from_millis(350);
 const RAGE_CRACK_GROW: Duration = Duration::from_millis(300);
 const RAGE_RED: Color32 = Color32::from_rgb(230, 80, 70);
+/// Every rage quit starts with a wind-up: the table shakes harder and
+/// harder while everything turns red, then the red drains away in the last
+/// moment and the rage style itself plays.
+const RAGE_WINDUP: f32 = 1.0;
+const RAGE_TINT_FADE: f32 = 0.15;
+const RAGE_TINT_MAX: f32 = 0.62;
 /// "Am I stuck?" needs this much play first, so it is not a crutch.
 const STUCK_MIN_TIME: Duration = Duration::from_secs(180);
 const STUCK_MIN_MOVES: u32 = 30;
@@ -200,6 +206,19 @@ mod layout_tests {
     use super::*;
 
     #[test]
+    fn rage_tint_builds_then_drains_before_the_animation() {
+        assert_eq!(rage_tint(-RAGE_WINDUP), 0.0, "starts clear");
+        let peak = rage_tint(-RAGE_TINT_FADE - 0.01);
+        assert!(peak > 0.8, "nearly full red just before the fade: {peak}");
+        assert!(rage_tint(-RAGE_TINT_FADE / 2.0) < peak, "fading");
+        assert!(rage_tint(-0.001) < 0.02, "gone as the animation starts");
+        assert_eq!(rage_tint(0.0), 0.0);
+        assert_eq!(rage_tint(2.0), 0.0);
+        let early = rage_tint(-RAGE_WINDUP + 0.2);
+        assert!(early > 0.0 && early < peak, "building: {early}");
+    }
+
+    #[test]
     fn cards_shrink_to_fit_but_never_grow() {
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 600.0));
         let w = fit_card_width(150.0, narrow);
@@ -351,6 +370,7 @@ struct ShownHint {
 
 struct Rage {
     style: RageStyle,
+    /// When the style's own animation starts: after the wind-up.
     started: Instant,
     /// Where the blow lands, in window coordinates: the punch's impact, the
     /// kick's point on the bottom edge, or the sweep's start (hand position)
@@ -368,6 +388,34 @@ struct Rage {
     /// What became of the game, worked out in the background.
     rx: Option<mpsc::Receiver<Fate>>,
     fate: Option<Fate>,
+}
+
+impl Rage {
+    /// Seconds into the style's animation; negative during the wind-up.
+    fn t(&self) -> f32 {
+        let now = Instant::now();
+        if now >= self.started { (now - self.started).as_secs_f32() } else { -(self.started - now).as_secs_f32() }
+    }
+
+    /// How red the screen is (0 to 1 of `RAGE_TINT_MAX`): building up over
+    /// the wind-up, then fading out fast just before the animation.
+    fn tint(&self) -> f32 {
+        rage_tint(self.t())
+    }
+}
+
+/// The wind-up's redness at animation time `t` (negative while winding up).
+fn rage_tint(t: f32) -> f32 {
+    if t >= 0.0 {
+        return 0.0;
+    }
+    let since = RAGE_WINDUP + t;
+    let build = (since / (RAGE_WINDUP - RAGE_TINT_FADE)).clamp(0.0, 1.0);
+    let build = build * build * (3.0 - 2.0 * build);
+    let fade = (-t / RAGE_TINT_FADE).min(1.0);
+    // A slight throb, like a pulse in the temples.
+    let throb = 1.0 + 0.12 * (since * 16.0).sin();
+    (build * fade * throb).clamp(0.0, 1.0)
 }
 
 struct ActiveCelebration {
@@ -495,7 +543,10 @@ fn fmt_time(d: Duration) -> String {
 /// Draws a rage quit's limb (or wind, or cat). `shift` moves it from window
 /// coordinates into the painter's.
 fn paint_limb(rage: &Rage, area: Rect, card_w: f32, painter: &egui::Painter, shift: Vec2) {
-    let t = rage.started.elapsed().as_secs_f32();
+    let t = rage.t();
+    if t < 0.0 {
+        return; // Still winding up.
+    }
     let (area, impact) = (area.translate(shift), rage.impact + shift);
     match rage.style {
         RageStyle::Sweep => {
@@ -1480,7 +1531,7 @@ impl SolitaireApp {
         let rx = self.judge_game();
         self.rage = Some(Rage {
             style,
-            started: Instant::now(),
+            started: Instant::now() + Duration::from_secs_f32(RAGE_WINDUP),
             impact,
             sweep_dir,
             crack,
@@ -1507,7 +1558,7 @@ impl SolitaireApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
-        if rage.started.elapsed() < RAGE_SHAKE.max(RAGE_CRACK_GROW) {
+        if rage.t() < RAGE_SHAKE.max(RAGE_CRACK_GROW).as_secs_f32() {
             ctx.request_repaint();
         }
         // The punch and kick throw the cards when they connect; the sweep's
@@ -1520,10 +1571,10 @@ impl SolitaireApp {
             RageStyle::Chop => Duration::from_secs_f32(rage_fx::CHOP_HIT + 0.1),
         };
         // The cat keeps swishing its tail; everything else settles.
-        if rage.style == RageStyle::Cat || rage.started.elapsed() < Duration::from_secs(3) {
+        if rage.style == RageStyle::Cat || rage.t() < 3.0 {
             ctx.request_repaint();
         }
-        if rage.launched || rage.started.elapsed() < launch_at {
+        if rage.launched || rage.t() < launch_at.as_secs_f32() {
             return;
         }
         rage.launched = true;
@@ -1571,7 +1622,16 @@ impl SolitaireApp {
     /// Board shake right after the punch.
     fn shake(&self) -> Vec2 {
         let Some(rage) = &self.rage else { return Vec2::ZERO };
-        let t = rage.started.elapsed().as_secs_f32();
+        let t = rage.t();
+        if t < 0.0 {
+            // The wind-up: trembling that builds to a rattle, settling as
+            // the red drains away.
+            let since = RAGE_WINDUP + t;
+            let k = (since / (RAGE_WINDUP - RAGE_TINT_FADE)).clamp(0.0, 1.0);
+            let settle = (-t / RAGE_TINT_FADE).min(1.0);
+            let amp = (1.5 + 9.0 * k * k) * settle;
+            return vec2((since * 71.0).sin() + 0.5 * (since * 131.0).sin(), (since * 83.0).cos() * 0.8) * amp;
+        }
         match rage.style {
             RageStyle::Punch => {
                 if t >= RAGE_SHAKE.as_secs_f32() {
@@ -1609,7 +1669,7 @@ impl SolitaireApp {
     /// and its outlines should not be drawn?
     fn table_moving(&self) -> bool {
         self.rage.as_ref().is_some_and(|r| {
-            let t = r.started.elapsed().as_secs_f32();
+            let t = r.t();
             (r.style == RageStyle::Flip && t > rage_fx::FLIP_START) || (r.style == RageStyle::Chop && t > rage_fx::CHOP_HIT)
         })
     }
@@ -2061,8 +2121,8 @@ impl SolitaireApp {
             return;
         }
         if let Some(rage) = &self.rage {
-            let grow = rage.started.elapsed().as_secs_f32() / RAGE_CRACK_GROW.as_secs_f32();
-            if let Some(crack) = &rage.crack {
+            let grow = rage.t() / RAGE_CRACK_GROW.as_secs_f32();
+            if let Some(crack) = rage.crack.as_ref().filter(|_| grow > 0.0) {
                 crack.paint(painter, rage.impact + shake, grow);
             }
             if rage.launched {
@@ -2335,11 +2395,15 @@ impl SolitaireApp {
     }
 
     fn paint_background(&mut self, painter: &egui::Painter, ctx: &egui::Context, area: Rect) {
+        // A shaking table takes its cloth with it (drawn a little oversized
+        // so no edge shows).
+        let shake = self.shake();
+        let cloth = if shake == Vec2::ZERO { area } else { area.expand(24.0).translate(shake) };
         if self.table == Table::Picture {
             if let Some((tex, px_size)) = self.picture_texture(ctx) {
-                let uv = picture::uv_for(self.picture_mode, area.size(), px_size / ctx.pixels_per_point());
+                let uv = picture::uv_for(self.picture_mode, cloth.size(), px_size / ctx.pixels_per_point());
                 let mut mesh = egui::epaint::Mesh::with_texture(tex);
-                mesh.add_rect_with_uv(area, uv, Color32::WHITE);
+                mesh.add_rect_with_uv(cloth, uv, Color32::WHITE);
                 painter.add(egui::Shape::mesh(mesh));
                 return;
             }
@@ -2351,7 +2415,7 @@ impl SolitaireApp {
         let tex = self.bg_texture(ctx, bg);
         let tile = backgrounds::TILE as f32 / ctx.pixels_per_point();
         if let Some(rage) = &self.rage {
-            let t = rage.started.elapsed().as_secs_f32();
+            let t = rage.t();
             if rage.style == RageStyle::Flip && t > rage_fx::FLIP_START {
                 rage_fx::paint_flip_table(painter, area, tex, tile, t);
                 return;
@@ -2361,10 +2425,18 @@ impl SolitaireApp {
                 return;
             }
         }
-        let uv = Rect::from_min_size(pos2(0.0, 0.0), area.size() / tile);
+        let uv = Rect::from_min_size(pos2(0.0, 0.0), cloth.size() / tile);
         let mut mesh = egui::epaint::Mesh::with_texture(tex);
-        mesh.add_rect_with_uv(area, uv, Color32::WHITE);
+        mesh.add_rect_with_uv(cloth, uv, Color32::WHITE);
         painter.add(egui::Shape::mesh(mesh));
+    }
+
+    /// The wind-up's red wash over the whole window, cards and all.
+    fn paint_rage_tint(&self, ctx: &egui::Context) {
+        let Some(tint) = self.rage.as_ref().map(Rage::tint).filter(|&a| a > 0.0) else { return };
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("rage-tint")));
+        let alpha = (tint * RAGE_TINT_MAX * 255.0).round() as u8;
+        painter.rect_filled(ctx.content_rect(), 0.0, Color32::from_rgba_unmultiplied(255, 25, 15, alpha));
     }
 
     /// Pick the card faces, card back and table.
@@ -2710,6 +2782,7 @@ impl eframe::App for SolitaireApp {
             .frame(egui::Frame::NONE.fill(FELT))
             .show(ui, |ui| self.board_ui(ui));
         let ctx = ui.ctx().clone();
+        self.paint_rage_tint(&ctx);
         self.show_celebration(&ctx);
         if self.won() && self.celebration.is_none() && self.celebrated {
             self.win_overlay(&ctx);

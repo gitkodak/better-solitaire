@@ -291,8 +291,8 @@ impl SolitaireApp {
             return;
         }
         if let Some(rage) = &self.rage {
-            let grow = rage.started.elapsed().as_secs_f32() / super::RAGE_CRACK_GROW.as_secs_f32();
-            if let Some(crack) = &rage.crack {
+            let grow = rage.t() / super::RAGE_CRACK_GROW.as_secs_f32();
+            if let Some(crack) = rage.crack.as_ref().filter(|_| grow > 0.0) {
                 crack.paint(painter, rage.impact + shake, grow);
             }
             if rage.launched {
