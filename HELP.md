@@ -225,6 +225,12 @@ Records, and Help.
 - **Card size**: the slider in the toolbar (and Larger/Smaller Cards in the View
   menu on a Mac). Cards are drawn fresh at every size, so they stay sharp.
 - **Card animation speed**: from slow to instant.
+- **Dealing**: how a new game is dealt. **Surprise me** (the starting
+  choice) picks a different way each game; or always use one: **Classic**
+  (straight from the deck), **Dealer's hands** (a pair of hands pitches each
+  card), **UFO** (a flying saucer beams each card down), or **52-card
+  pickup** (the whole deck goes up in the air and every card lands exactly
+  where it belongs). Instant animation speed skips the show.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table
   to skip the celebration.

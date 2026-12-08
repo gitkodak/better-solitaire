@@ -4,6 +4,7 @@
 use eframe::egui::{self, RichText, text::LayoutJob, TextFormat, FontId};
 
 use crate::difficulty::Difficulty;
+use crate::deal::Style as DealStyle;
 use crate::rage::Style as RageStyle;
 
 pub const HELP_MD: &str = include_str!("../HELP.md");
@@ -48,6 +49,8 @@ pub enum MenuCommand {
     Records,
     /// Developer: rage quit in this style.
     RageAs(RageStyle),
+    /// Developer: deal a new game in this style.
+    DealAs(DealStyle),
     GameKlondike,
     GamePyramid,
 }
@@ -95,12 +98,16 @@ impl MenuCommand {
         if let MenuCommand::RageAs(style) = self {
             return format!("rage_as_{}", style.id());
         }
+        if let MenuCommand::DealAs(style) = self {
+            return format!("deal_as_{}", style.id());
+        }
         self.plain_id().to_owned()
     }
 
     fn plain_id(self) -> &'static str {
         match self {
             MenuCommand::RageAs(_) => "rage_as",
+            MenuCommand::DealAs(_) => "deal_as",
             MenuCommand::Help => "help",
             MenuCommand::About => "about",
             MenuCommand::Settings => "settings",
@@ -131,6 +138,9 @@ impl MenuCommand {
         if let Some(style) = id.strip_prefix("rage_as_") {
             return RageStyle::from_id(style).map(MenuCommand::RageAs);
         }
+        if let Some(style) = id.strip_prefix("deal_as_") {
+            return DealStyle::from_id(style).map(MenuCommand::DealAs);
+        }
         MenuCommand::ALL.into_iter().find(|c| c.plain_id() == id)
     }
 }
@@ -140,7 +150,7 @@ pub use native::NativeMenu;
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::{MenuCommand, RageStyle};
+    use super::{DealStyle, MenuCommand, RageStyle};
     use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
     use crate::kind::GameKind;
@@ -267,6 +277,10 @@ mod native {
                 .ok()?;
                 for style in RageStyle::ALL {
                     developer.append(&item(C::RageAs(style), &format!("Rage Quit: {}", style.name()), None)).ok()?;
+                }
+                developer.append(&PredefinedMenuItem::separator()).ok()?;
+                for style in DealStyle::ALL {
+                    developer.append(&item(C::DealAs(style), &format!("Deal: {}", style.name()), None)).ok()?;
                 }
                 // Just before Window and Help, where macOS expects them.
                 menu.insert(&developer, 3).ok()?;
@@ -437,7 +451,10 @@ mod tests {
 
     #[test]
     fn every_menu_command_round_trips_through_its_id() {
-        let every = MenuCommand::ALL.into_iter().chain(RageStyle::ALL.into_iter().map(MenuCommand::RageAs));
+        let every = MenuCommand::ALL
+            .into_iter()
+            .chain(RageStyle::ALL.into_iter().map(MenuCommand::RageAs))
+            .chain(DealStyle::ALL.into_iter().map(MenuCommand::DealAs));
         let mut ids = Vec::new();
         for c in every {
             assert_eq!(MenuCommand::from_id(&c.id()), Some(c));

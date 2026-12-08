@@ -161,18 +161,6 @@ impl SolitaireApp {
         }
     }
 
-    /// Deals the pyramid out of the stock, row by row.
-    pub(super) fn pyr_animate_deal(&mut self) {
-        let layout = self.pyr_layout();
-        let from = layout.slot(Place::Stock);
-        let dur = self.anim_duration();
-        for (k, c) in self.pyr.board.pyramid.iter().enumerate() {
-            if let Some(c) = c {
-                self.tweens.start(key(*c), from, dur, dur.mul_f32(0.25 * k as f32));
-            }
-        }
-    }
-
     /// Runs a Pyramid action and animates whatever it moved. `overrides`
     /// gives starting positions for cards that are not where the layout
     /// says (a dragged card).
@@ -309,6 +297,9 @@ impl SolitaireApp {
             if Some(pl.card) == dragging || (celebrating && pl.place == Place::Removed) {
                 continue;
             }
+            if self.deal.as_ref().is_some_and(|d| d.hides(key(pl.card))) {
+                continue;
+            }
             match self.tweens.current(key(pl.card), pl.rect, now) {
                 Some(rect) => in_flight.push((pl.card, rect)),
                 None => {
@@ -320,6 +311,10 @@ impl SolitaireApp {
         for (card, rect) in in_flight {
             let tex = self.textures.get(ctx, Face::of(card), px);
             painter.image(tex, rect, uv, Color32::WHITE);
+        }
+        if let Some(deal) = &self.deal {
+            let textures = &mut self.textures;
+            deal.paint(painter, &mut |k, up| textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px));
         }
 
         // The picked-up card, and the cards it could pair with.
@@ -344,7 +339,7 @@ impl SolitaireApp {
 
     fn paint_pyr_hint(&self, painter: &egui::Painter, layout: &PyLayout, ctx: &egui::Context) {
         let Some((act, since)) = self.pyr_hint else { return };
-        if self.tweens.active() {
+        if !self.settled() {
             return;
         }
         let age = since.elapsed();

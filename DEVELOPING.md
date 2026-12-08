@@ -50,6 +50,9 @@ player's settings.
   shuffle bag); `rage-<style>` picks one: punch, sweep, kick, flip, chop,
   wind, cat, chainsaw, nuke, axe, bullets, tornado, blackhole, wreck, burn,
   stomp, dog
+- `deal-<style>`: the first game is dealt that way: classic, hands, ufo,
+  pickup (the Developer menu has **Deal: ...** items for each, which start
+  a new game)
 - `abandon`: plays a few moves, then starts a new game (shows the
   last-game note)
 - `stuck`: "Am I stuck?" already unlocked

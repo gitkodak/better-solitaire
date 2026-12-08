@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::art::{Back, Deck};
 use crate::backgrounds::Background;
+use crate::deal::Style as DealStyle;
 use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
 use crate::kind::GameKind;
@@ -55,6 +56,11 @@ pub struct Settings {
     /// Rage quit shuffle bag (rest of this round) and the last style used.
     pub rage_bag: Vec<RageStyle>,
     pub rage_last: Option<RageStyle>,
+    /// How new games are dealt: one style, or None to pick a different one
+    /// each time (from a shuffle bag, like rage quits).
+    pub deal: Option<DealStyle>,
+    pub deal_bag: Vec<DealStyle>,
+    pub deal_last: Option<DealStyle>,
     pub deck: Deck,
     pub back: Back,
     pub table: Table,
@@ -75,6 +81,9 @@ impl Default for Settings {
             midgame_trash: false,
             rage_bag: Vec::new(),
             rage_last: None,
+            deal: None,
+            deal_bag: Vec::new(),
+            deal_last: None,
             deck: Deck::Classic,
             back: Back::BlueLattice,
             table: Table::Builtin(Background::GreenFelt),
@@ -160,6 +169,12 @@ impl Settings {
         if let Some(last) = self.rage_last {
             out.push_str(&format!("rage_last = {}\n", last.id()));
         }
+        out.push_str(&format!("deal = {}\n", self.deal.map_or("surprise", |d| d.id())));
+        let bag: Vec<&str> = self.deal_bag.iter().map(|s| s.id()).collect();
+        out.push_str(&format!("deal_bag = {}\n", bag.join(",")));
+        if let Some(last) = self.deal_last {
+            out.push_str(&format!("deal_last = {}\n", last.id()));
+        }
         if let Some(p) = &self.picture {
             out.push_str(&format!("picture = {}\n", p.display()));
         }
@@ -207,6 +222,15 @@ impl Settings {
                     s.rage_bag = value.split(',').filter_map(|v| RageStyle::from_id(v.trim())).collect();
                 }
                 "rage_last" => s.rage_last = RageStyle::from_id(value),
+                "deal" => {
+                    if value == "surprise" {
+                        s.deal = None;
+                    } else if let Some(d) = DealStyle::from_id(value) {
+                        s.deal = Some(d);
+                    }
+                }
+                "deal_bag" => s.deal_bag = value.split(',').filter_map(|v| DealStyle::from_id(v.trim())).collect(),
+                "deal_last" => s.deal_last = DealStyle::from_id(value),
                 "deck" => s.deck = parse_name(&DECKS, value).unwrap_or(s.deck),
                 "back" => s.back = parse_name(&BACKS, value).unwrap_or(s.back),
                 "table" => {
@@ -279,6 +303,9 @@ mod tests {
             midgame_trash: true,
             rage_bag: vec![RageStyle::Cat, RageStyle::Punch],
             rage_last: Some(RageStyle::Wind),
+            deal: Some(DealStyle::Ufo),
+            deal_bag: vec![DealStyle::Hands, DealStyle::Pickup],
+            deal_last: Some(DealStyle::Classic),
             deck: Deck::HighContrast,
             back: Back::GoldChecks,
             table: Table::Picture,

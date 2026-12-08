@@ -84,12 +84,21 @@
   100 proven unwinnable for surprises
 - Game choice (Klondike or Pyramid) in the toolbar and Game menu; time,
   moves, score and deal number in a status bar along the bottom
+- **Deal styles**: Classic, Dealer's hands (cards pitched with a spin),
+  UFO (hovers over each spot and beams the card down), 52-card pickup (all
+  52 go up; every one lands exactly in place, "Nailed it."). Settings:
+  Surprise me (shuffle bag, no repeats) or always one. Scales with the
+  animation speed; instant skips it
 - `scripts/publish-local.sh` installs the current build to
   ~/Applications/Better Solitaire.app for playing
 
 ## Planned
 
 - **More rage quit variations**: seventeen so far; room for more
+- **More deal styles** (suggested, not yet chosen): magician (top hat, wand,
+  puff of smoke), card cannon, raining cards, the rage-quit cat bringing
+  them back one at a time, reverse tornado, croupier's rake, carrier
+  pigeons, card shark (fancy shuffle, cards spun into place)
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot). Pyramid is done; next candidates are
   Spider (1, 2 and 4 suits), FreeCell, TriPeaks, Yukon. Each needs its own rules, layout and

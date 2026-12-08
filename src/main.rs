@@ -4,6 +4,7 @@ mod art;
 mod backgrounds;
 mod cards;
 mod celebrate;
+mod deal;
 mod deal_bank;
 mod difficulty;
 mod game;

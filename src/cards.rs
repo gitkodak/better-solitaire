@@ -86,3 +86,22 @@ pub fn shuffle(cards: &mut [Card], rng: &mut SplitMix64) {
         cards.swap(i, j);
     }
 }
+
+/// Picks from a shuffle bag: every item of `all` once, in random order,
+/// before any repeats, and a fresh bag never starts with `last` (so nothing
+/// comes up twice in a row). `bag` holds what is left of the current round.
+pub fn next_from_bag<T: Copy + PartialEq>(bag: &mut Vec<T>, last: Option<T>, all: &[T], rng: &mut SplitMix64) -> T {
+    if bag.is_empty() {
+        let mut fresh = all.to_vec();
+        for i in (1..fresh.len()).rev() {
+            fresh.swap(i, rng.below(i as u64 + 1) as usize);
+        }
+        // The bag is used from the end; keep `last` away from the end.
+        if fresh.len() > 1 && fresh.last().copied() == last {
+            let n = fresh.len();
+            fresh.swap(n - 1, rng.below(n as u64 - 1) as usize);
+        }
+        *bag = fresh;
+    }
+    bag.pop().expect("bag refilled above")
+}

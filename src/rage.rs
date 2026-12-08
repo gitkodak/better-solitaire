@@ -144,19 +144,7 @@ impl Style {
 /// order, before any repeats, and a new bag never starts with the style
 /// that ended the last one. `bag` holds what is left of the current round.
 pub fn next_style(bag: &mut Vec<Style>, last: Option<Style>, rng: &mut SplitMix64) -> Style {
-    if bag.is_empty() {
-        let mut fresh = Style::ALL.to_vec();
-        for i in (1..fresh.len()).rev() {
-            fresh.swap(i, rng.below(i as u64 + 1) as usize);
-        }
-        // The bag is used from the end; keep `last` away from the end.
-        if fresh.len() > 1 && fresh.last().copied() == last {
-            let n = fresh.len();
-            fresh.swap(n - 1, rng.below(n as u64 - 1) as usize);
-        }
-        *bag = fresh;
-    }
-    bag.pop().expect("bag refilled above")
+    crate::cards::next_from_bag(bag, last, &Style::ALL, rng)
 }
 
 /// Speed of the sweeping arm, in points per second.

@@ -17,6 +17,7 @@ use crate::anim::{CardKey, Tweens, key};
 use crate::art;
 use crate::backgrounds::{self, Background};
 use crate::cards::{Card, SplitMix64, Suit};
+use crate::deal::{DealShow, Dealt, Style as DealStyle};
 use crate::deal_bank;
 use crate::difficulty::Difficulty;
 use crate::celebrate::{BlastSetup, Celebration, Setup, Style, Throw};
@@ -458,6 +459,14 @@ pub struct SolitaireApp {
     /// The board's screen area from the most recent frame.
     board_area: Rect,
     pending_deal_anim: bool,
+    /// The deal animation playing, how games are dealt (None: a different
+    /// style each time, from a shuffle bag), and a one-off style for the
+    /// next deal (Developer menu, demo states).
+    deal: Option<DealShow>,
+    deal_choice: Option<DealStyle>,
+    deal_bag: Vec<DealStyle>,
+    deal_last: Option<DealStyle>,
+    deal_override: Option<DealStyle>,
     celebration: Option<ActiveCelebration>,
     celebrated: bool,
     rng: SplitMix64,
@@ -775,6 +784,11 @@ impl SolitaireApp {
             last_auto: Instant::now(),
             board_area: Rect::NOTHING,
             pending_deal_anim: true,
+            deal: None,
+            deal_choice: saved.deal,
+            deal_bag: saved.deal_bag.clone(),
+            deal_last: saved.deal_last,
+            deal_override: demo.strip_prefix("deal-").and_then(DealStyle::from_id),
             celebration: None,
             celebrated: false,
             rng,
@@ -915,6 +929,9 @@ impl SolitaireApp {
             midgame_trash: self.midgame_trash,
             rage_bag: self.rage_bag.clone(),
             rage_last: self.rage_last,
+            deal: self.deal_choice,
+            deal_bag: self.deal_bag.clone(),
+            deal_last: self.deal_last,
             picture: self.picture.clone(),
             picture_mode: self.picture_mode,
         }
@@ -1135,6 +1152,7 @@ impl SolitaireApp {
         self.celebration = None;
         self.celebrated = false;
         self.pending_deal_anim = true;
+        self.deal = None;
         self.clear_hint();
         self.line = None;
         self.rage = None;
@@ -1319,12 +1337,13 @@ impl SolitaireApp {
         self.tweens.clear();
         self.pyr_sel = None;
         self.pyr_drag = None;
+        self.deal = None;
         let cards = self.table_cards().into_iter().map(|(c, r)| (key(c), c.face_up, r)).collect();
         self.trash = Some((TrashCan::new(cards, self.board_area, self.card_w_now()), reason));
     }
 
     fn trash_step(&mut self, ctx: &egui::Context) {
-        if self.surprise_pending && self.board_area.is_positive() && !self.tweens.active() && self.trash.is_none() {
+        if self.surprise_pending && self.board_area.is_positive() && self.settled() && self.trash.is_none() {
             self.surprise_pending = false;
             self.start_trash(TrashReason::Surprise);
         }
@@ -1399,24 +1418,58 @@ impl SolitaireApp {
         }
     }
 
-    /// Deals the tableau out of the stock, one card at a time.
-    fn animate_deal(&mut self) {
-        if self.playing == GameKind::Pyramid {
-            self.pyr_animate_deal();
+    /// Starts the deal animation for the game just dealt, in the chosen
+    /// style (or the next from the shuffle bag). None at instant speed.
+    fn start_deal(&mut self) {
+        self.deal = None;
+        if self.anim_ms <= 0.0 || !self.board_area.is_positive() {
             return;
         }
-        let layout = self.layout();
-        let from = layout.slot(PileId::Stock);
-        let dur = self.anim_duration();
-        let mut k = 0;
-        for row in 0..7 {
-            for col in row..7 {
-                if let Some(c) = self.game.board.tableau[col].get(row) {
-                    self.tweens.start(key(*c), from, dur, dur.mul_f32(0.3 * k as f32));
-                    k += 1;
+        let style = match self.deal_override.take().or(self.deal_choice) {
+            Some(s) => s,
+            None => {
+                let s = crate::cards::next_from_bag(&mut self.deal_bag, self.deal_last, &DealStyle::ALL, &mut self.rng);
+                self.deal_last = Some(s);
+                s
+            }
+        };
+        let mut cards = Vec::new();
+        let dealt = |c: &Card, from: Rect, to: Rect| Dealt { card: key(*c), face_up: c.face_up, from, to };
+        match self.playing {
+            GameKind::Klondike => {
+                let layout = self.layout();
+                let rects = self.card_rects(&layout);
+                let from = layout.slot(PileId::Stock);
+                // In dealing order: across the columns, row by row.
+                for row in 0..7 {
+                    for col in row..7 {
+                        if let Some(c) = self.game.board.tableau[col].get(row) {
+                            cards.push(dealt(c, from, rects[&key(*c)]));
+                        }
+                    }
+                }
+                if style.moves_whole_deck() {
+                    cards.extend(self.game.board.stock.iter().rev().map(|c| dealt(c, from, from)));
+                }
+            }
+            GameKind::Pyramid => {
+                let layout = self.pyr_layout();
+                let rects = self.pyr_card_rects(&layout);
+                let from = layout.slot(pyramid_view::Place::Stock);
+                cards.extend(self.pyr.board.pyramid.iter().flatten().map(|c| dealt(c, from, rects[&key(*c)])));
+                if style.moves_whole_deck() {
+                    cards.extend(self.pyr.board.stock.iter().rev().map(|c| dealt(c, from, from)));
                 }
             }
         }
+        let speed = (self.anim_ms / 180.0).max(0.25);
+        let seed = self.rng.next_u64();
+        self.deal = Some(DealShow::new(style, cards, self.board_area, self.card_w_now(), speed, seed));
+    }
+
+    /// Nothing is moving: no card tweens and no deal animation.
+    fn settled(&self) -> bool {
+        !self.tweens.active() && self.deal.is_none()
     }
 
     fn undo(&mut self) {
@@ -1511,6 +1564,7 @@ impl SolitaireApp {
             return;
         }
         self.clear_hint();
+        self.deal = None;
         self.drag = None;
         self.pyr_drag = None;
         self.pyr_sel = None;
@@ -2176,7 +2230,7 @@ impl SolitaireApp {
 
         if self.pending_deal_anim {
             self.pending_deal_anim = false;
-            self.animate_deal();
+            self.start_deal();
         }
 
         if self.celebration.is_some() {
@@ -2188,6 +2242,8 @@ impl SolitaireApp {
             if response.clicked() && response.interact_pointer_pos().is_some_and(|p| can.hit(p)) {
                 can.shake();
             }
+        } else if self.deal.is_some() {
+            // Hands off while the cards are still coming in.
         } else if self.rage.is_none() && self.playing == GameKind::Pyramid {
             let layout = self.pyr_layout();
             if response.drag_started() {
@@ -2318,6 +2374,9 @@ impl SolitaireApp {
                 }
             }
             let card = board.pile(pl.pile)[pl.idx];
+            if self.deal.as_ref().is_some_and(|d| d.hides(key(card))) {
+                continue;
+            }
             match self.tweens.current(key(card), pl.rect, now) {
                 Some(rect) => in_flight.push((card, rect)),
                 None => {
@@ -2330,6 +2389,10 @@ impl SolitaireApp {
         for (card, rect) in in_flight {
             let tex = self.textures.get(ctx, Face::of(card), px);
             painter.image(tex, rect, uv, Color32::WHITE);
+        }
+        if let Some(deal) = &self.deal {
+            let textures = &mut self.textures;
+            deal.paint(painter, &mut |k, up| textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px));
         }
 
         self.paint_hint(painter, &layout, ctx);
@@ -2353,7 +2416,7 @@ impl SolitaireApp {
     fn paint_hint(&self, painter: &egui::Painter, layout: &Layout, ctx: &egui::Context) {
         let Some(hint) = &self.hint else { return };
         // Outlines are drawn at resting positions; wait for cards to land.
-        if self.tweens.active() {
+        if !self.settled() {
             return;
         }
         let age = hint.since.elapsed();
@@ -2399,6 +2462,17 @@ impl SolitaireApp {
                 .custom_formatter(|v, _| if v == 0.0 { "instant".into() } else { format!("{v:.0} ms") }),
         );
         ui.weak("Lower is faster. 0 turns animation off.");
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label("Dealing");
+            let label = self.deal_choice.map_or("Surprise me", DealStyle::name);
+            egui::ComboBox::from_id_salt("deal-style").selected_text(label).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.deal_choice, None, "Surprise me").on_hover_text("A different way each game");
+                for style in DealStyle::ALL {
+                    ui.selectable_value(&mut self.deal_choice, Some(style), style.name());
+                }
+            });
+        });
         ui.separator();
         ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
         ui.checkbox(&mut self.midgame_trash, "Mid-game trash can")
@@ -2468,6 +2542,12 @@ impl SolitaireApp {
             MenuCommand::RageAs(style) => {
                 if self.dev {
                     self.rage_quit_as(style);
+                }
+            }
+            MenuCommand::DealAs(style) => {
+                if self.dev {
+                    self.deal_override = Some(style);
+                    self.new_game();
                 }
             }
             MenuCommand::PreviewTrash => {
@@ -2844,7 +2924,7 @@ impl eframe::App for SolitaireApp {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Transparent(false));
         }
         self.handle_shortcuts(ctx);
-        if self.demo_abandon && self.board_area.is_positive() && !self.tweens.active() {
+        if self.demo_abandon && self.board_area.is_positive() && self.settled() {
             self.demo_abandon = false;
             for _ in 0..12 {
                 if self.playing == GameKind::Pyramid {
@@ -2867,7 +2947,7 @@ impl eframe::App for SolitaireApp {
             }
             self.new_game();
         }
-        if self.demo_rage && self.board_area.is_positive() && !self.tweens.active() {
+        if self.demo_rage && self.board_area.is_positive() && self.settled() {
             self.demo_rage = false;
             let named = std::env::var("BETTER_SOLITAIRE_DEMO")
                 .ok()
@@ -2877,7 +2957,7 @@ impl eframe::App for SolitaireApp {
                 None => self.rage_quit(),
             }
         }
-        if self.demo_pyr_win && self.board_area.is_positive() && !self.tweens.active() {
+        if self.demo_pyr_win && self.board_area.is_positive() && self.settled() {
             self.demo_pyr_win = false;
             if let Some(act) = pyramid::best_guess(&self.pyr.board) {
                 self.pyr_perform(&[], |g| g.apply(act));
@@ -2916,7 +2996,12 @@ impl eframe::App for SolitaireApp {
         if self.tweens.active() {
             ctx.request_repaint();
         }
-        if self.won() && !self.celebrated && !self.tweens.active() {
+        if self.deal.as_ref().is_some_and(DealShow::done) {
+            self.deal = None;
+        } else if self.deal.is_some() {
+            ctx.request_repaint();
+        }
+        if self.won() && !self.celebrated && self.settled() {
             self.celebrated = true;
             self.record_win();
             let foundations = match self.playing {
