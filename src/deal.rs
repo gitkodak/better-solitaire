@@ -37,7 +37,8 @@ pub enum Style {
     Rake,
     /// Carrier pigeons fly each card in.
     Pigeons,
-    /// A card shark shows off a flourish, then spins each card into place.
+    /// A card shark spreads the deck in a ribbon across the table, rolls a
+    /// wave down it, then spins each card from the ribbon into place.
     Shark,
 }
 
@@ -181,7 +182,11 @@ const CANNON_IN: f32 = 0.5;
 const CANNON_SLOT: f32 = 0.085;
 const RAKE_SLOT: f32 = 0.09;
 const PIGEON_SLOT: f32 = 0.08;
-const SHARK_SHOW: f32 = 1.0;
+/// The card shark sweeps the ribbon out over SPREAD, rolls the wave over
+/// WAVE, then deals from the ribbon.
+const SPREAD: f32 = 0.6;
+const WAVE: f32 = 0.55;
+const SHARK_SHOW: f32 = SPREAD + WAVE + 0.1;
 /// How long the closing word shows.
 const FLOURISH: f32 = 1.1;
 
@@ -261,14 +266,11 @@ impl DealShow {
                     let c1 = from.lerp(b, 0.4) - vec2((unit(&mut rng) - 0.5) * u * 3.0, u * 1.0);
                     Path { start: 0.2 + k * PIGEON_SLOT, dur: 0.85, from, c1, c2: b - vec2(0.0, u * 0.8), turns: 0.0 }
                 }
-                Style::Shark => Path {
-                    start: SHARK_SHOW + k * 0.06,
-                    dur: 0.26,
-                    from: a,
-                    c1: a.lerp(b, 0.35) - vec2(0.0, u * 0.25),
-                    c2: a.lerp(b, 0.7),
-                    turns: 3.0,
-                },
+                Style::Shark => {
+                    // Flicked up off the ribbon and spun into place.
+                    let from = ribbon_spot(area, u, d.to.height(), i, n);
+                    Path { start: SHARK_SHOW + k * 0.05, dur: 0.32, from, c1: from - vec2(0.0, u * 1.3), c2: b - vec2(0.0, u * 0.6), turns: 2.0 }
+                }
             };
             paths.push(path);
         }
@@ -289,7 +291,8 @@ impl DealShow {
     fn end(&self) -> f32 {
         let tail = match self.style {
             Style::Classic => 0.0,
-            Style::Hands | Style::Rake | Style::Shark | Style::Rain => 0.4,
+            Style::Hands | Style::Rake | Style::Rain => 0.4,
+            Style::Shark => 0.2,
             Style::Ufo => 0.45,
             Style::Cannon | Style::Pigeons => 0.6,
             // Until the funnel has crossed and gone off the far side.
@@ -368,8 +371,8 @@ impl DealShow {
         let size = self.cards.first().map_or(Vec2::ZERO, |d| d.to.size());
         // Behind the cards.
         match self.style {
-            Style::Hands => self.paint_hands(painter, t, tex, false),
-            Style::Shark => self.paint_hands(painter, t, tex, true),
+            Style::Hands => self.paint_hands(painter, t, tex),
+            Style::Shark => self.paint_ribbon(painter, t, tex),
             Style::Ufo => self.paint_beams(painter, t),
             Style::Rain => self.paint_rain(painter, t),
             Style::Tornado => {
@@ -436,33 +439,20 @@ impl DealShow {
     }
 
     // -----------------------------------------------------------------
-    // Hands (and the card shark's flourish)
+    // Hands
 
-    fn paint_hands(&self, painter: &egui::Painter, t: f32, tex: &mut dyn FnMut(CardKey, bool) -> TextureId, shark: bool) {
+    fn paint_hands(&self, painter: &egui::Painter, t: f32, tex: &mut dyn FnMut(CardKey, bool) -> TextureId) {
         let Some(first) = self.cards.first() else { return };
         let deck = first.from;
         let u = self.card_w;
         let last = self.landed_at();
-        let rise = if shark { 0.35 } else { HANDS_IN };
-        let up = smoothstep(t / rise) * (1.0 - smoothstep((t - last) / 0.35));
+        let up = smoothstep(t / HANDS_IN) * (1.0 - smoothstep((t - last) / 0.35));
         if up <= 0.0 {
             return;
         }
         let drop = vec2(0.0, (1.0 - up) * self.area.height() * 0.6);
         let back = tex(first.card, false);
         let left = deck.center() + vec2(-u * 0.15, u * 0.55) + drop;
-        if shark && t < SHARK_SHOW {
-            // The flourish: a spring of cards arcing from hand to hand.
-            let (l, r) = (deck.center() + vec2(-u * 0.5, 0.0) + drop, deck.center() + vec2(u * 1.1, 0.0) + drop);
-            for j in 0..14 {
-                let f = (j as f32 / 14.0 + t * 1.8).fract();
-                let p = l.lerp(r, f) - vec2(0.0, (f * PI).sin() * u * 1.4);
-                card(painter, back, p, deck.size() * 0.8, (f - 0.5) * 1.4, 1.0);
-            }
-            hand(painter, l + vec2(0.0, u * 0.5), u, -1.0);
-            hand(painter, r + vec2(0.0, u * 0.5), u, 1.0);
-            return;
-        }
         if self.paths.iter().any(|p| t < p.start) {
             card(painter, back, deck.center() + drop, deck.size(), 0.0, 1.0);
         }
@@ -471,6 +461,40 @@ impl DealShow {
         let flick = self.paths.iter().map(|p| t - p.start).filter(|&s| (0.0..0.12).contains(&s)).map(|s| (s / 0.12 * PI).sin()).fold(0.0, f32::max);
         let right = deck.center() + vec2(u * (0.45 + 0.35 * flick), u * (0.35 - 0.2 * flick)) + drop;
         hand(painter, right, u, 1.0);
+    }
+
+    // -----------------------------------------------------------------
+    // Card shark: the ribbon spread
+
+    /// The cards still waiting in the ribbon: swept out from the deck by one
+    /// hand, then a wave rolls down it, then they leave one by one.
+    fn paint_ribbon(&self, painter: &egui::Painter, t: f32, tex: &mut dyn FnMut(CardKey, bool) -> TextureId) {
+        let Some(first) = self.cards.first() else { return };
+        let u = self.card_w;
+        let n = self.cards.len();
+        let size = first.to.size();
+        let sweep = smoothstep(t / SPREAD);
+        let left = self.area.left() + u;
+        let reach = left + (self.area.width() - 2.0 * u) * sweep;
+        for (i, (d, p)) in self.cards.iter().zip(&self.paths).enumerate() {
+            if t >= p.start {
+                continue;
+            }
+            let spot = p.from;
+            if spot.x > reach {
+                continue; // Not spread out this far yet.
+            }
+            // The wave: each card lifts and tips as it passes, left to right.
+            let w = ((t - SPREAD) / WAVE - i as f32 / n as f32 * 0.6) / 0.4;
+            let lift = if (0.0..1.0).contains(&w) { (w * PI).sin() } else { 0.0 };
+            card(painter, tex(d.card, false), spot - vec2(0.0, lift * u * 0.5), size, -lift * 0.5, 1.0);
+        }
+        // The hand that spreads them, gliding along the ribbon.
+        if t < SPREAD + 0.25 {
+            let y = ribbon_spot(self.area, u, size.y, 0, n).y;
+            let away = smoothstep((t - SPREAD) / 0.25);
+            hand(painter, pos2(reach + u * 0.4, y + size.y * 0.2) + vec2(0.0, away * u * 4.0), u, 1.0);
+        }
     }
 
     // -----------------------------------------------------------------
@@ -738,6 +762,14 @@ fn dog_stop(to: Rect, u: f32) -> Pos2 {
 /// The dog's mouth relative to its body (facing right).
 fn dog_mouth(u: f32, facing: f32) -> Vec2 {
     vec2(facing * u * 1.65, -u * 0.25)
+}
+
+/// Card `i` of `n` in the card shark's ribbon, low across the table.
+fn ribbon_spot(area: Rect, u: f32, card_h: f32, i: usize, n: usize) -> Pos2 {
+    let left = area.left() + u;
+    let span = area.width() - 2.0 * u;
+    let x = left + span * if n > 1 { i as f32 / (n - 1) as f32 } else { 0.5 };
+    pos2(x, area.bottom() - card_h * 0.8)
 }
 
 fn cannon_pivot(area: Rect, u: f32) -> Pos2 {

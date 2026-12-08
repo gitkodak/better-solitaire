@@ -231,8 +231,9 @@ Records, and Help.
   **52-card pickup** (the whole deck goes up and every card lands exactly
   where it belongs), **The dog fetches them**, **Magician** (a tap of the
   wand and a puff of smoke), **Card cannon**, **Raining cards**, **Reverse
-  tornado**, **Croupier's rake**, **Carrier pigeons**, or **Card shark** (a
-  flourish, then each card spun into place). Instant animation speed skips
+  tornado**, **Croupier's rake**, **Carrier pigeons**, or **Card shark** (the
+  deck spread in a ribbon across the table, a wave rolled down it, then
+  each card flicked off it and spun into place). Instant animation speed skips
   the show.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table

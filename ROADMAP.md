@@ -90,8 +90,9 @@
   fetching them (column by column, card in mouth, "Good boy!"; the dog, not
   the cat, by request), magician (wand tap, puff of smoke, top hat,
   "Ta-da!"), card cannon, raining cards (clouds, splashes), reverse
-  tornado, croupier's rake, carrier pigeons, card shark (spring flourish,
-  then spun into place). Settings:
+  tornado, croupier's rake, carrier pigeons, card shark (one hand spreads the
+  deck in a ribbon across the table, a wave rolls down it, then each card
+  is flicked off and spun into place). Settings:
   Surprise me (shuffle bag, no repeats) or always one. Scales with the
   animation speed; instant skips it
 - `scripts/publish-local.sh` installs the current build to
