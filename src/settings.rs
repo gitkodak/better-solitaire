@@ -8,6 +8,7 @@ use crate::art::{Back, Deck};
 use crate::backgrounds::Background;
 use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
+use crate::kind::GameKind;
 use crate::rage::Style as RageStyle;
 
 /// How a custom picture covers the table.
@@ -43,6 +44,7 @@ pub enum Table {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    pub game: GameKind,
     pub draw_mode: DrawMode,
     pub difficulty: Difficulty,
     pub card_w: f32,
@@ -64,6 +66,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            game: GameKind::Klondike,
             draw_mode: DrawMode::One,
             difficulty: Difficulty::Medium,
             card_w: 100.0,
@@ -130,6 +133,7 @@ impl Settings {
         };
         let mut out = format!(
             "# Better Solitaire settings\n\
+             game = {}\n\
              draw = {}\n\
              difficulty = {}\n\
              card_width = {}\n\
@@ -140,6 +144,7 @@ impl Settings {
              back = {}\n\
              table = {table}\n\
              picture_mode = {}\n",
+            self.game.id(),
             if self.draw_mode == DrawMode::Three { 3 } else { 1 },
             name_of(&DIFFICULTIES, self.difficulty),
             self.card_w,
@@ -167,6 +172,7 @@ impl Settings {
             let Some((key, value)) = line.split_once('=') else { continue };
             let (key, value) = (key.trim(), value.trim());
             match key {
+                "game" => s.game = GameKind::from_id(value).unwrap_or(s.game),
                 "draw" => match value {
                     "1" => s.draw_mode = DrawMode::One,
                     "3" => s.draw_mode = DrawMode::Three,
@@ -264,6 +270,7 @@ mod tests {
 
     fn every_choice() -> Settings {
         Settings {
+            game: GameKind::Pyramid,
             draw_mode: DrawMode::Three,
             difficulty: Difficulty::Hard,
             card_w: 137.5,
@@ -307,7 +314,7 @@ mod tests {
 
     #[test]
     fn garbage_falls_back_to_defaults() {
-        let s = Settings::from_text("draw = 7\ncard_width = huge\nanimation_ms = NaN\ndeck = plaid\nnonsense\n=\nfuture_key = 1\ntable = picture\n");
+        let s = Settings::from_text("game = solitaire\ndraw = 7\ncard_width = huge\nanimation_ms = NaN\ndeck = plaid\nnonsense\n=\nfuture_key = 1\ntable = picture\n");
         assert_eq!(s, Settings::default());
         let s = Settings::from_text("card_width = 99999");
         assert_eq!(s.card_w, 400.0, "clamped");

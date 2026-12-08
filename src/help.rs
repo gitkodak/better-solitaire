@@ -52,10 +52,12 @@ pub enum MenuCommand {
     RageChop,
     RageWind,
     RageCat,
+    GameKlondike,
+    GamePyramid,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 27] = [
+    const ALL: [MenuCommand; 29] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -83,6 +85,8 @@ impl MenuCommand {
         MenuCommand::RageChop,
         MenuCommand::RageWind,
         MenuCommand::RageCat,
+        MenuCommand::GameKlondike,
+        MenuCommand::GamePyramid,
     ];
 
     /// The difficulty a level command selects.
@@ -126,6 +130,8 @@ impl MenuCommand {
             MenuCommand::RageChop => "rage_chop",
             MenuCommand::RageWind => "rage_wind",
             MenuCommand::RageCat => "rage_cat",
+            MenuCommand::GameKlondike => "game_klondike",
+            MenuCommand::GamePyramid => "game_pyramid",
         }
     }
 
@@ -143,6 +149,7 @@ mod native {
     use super::MenuCommand;
     use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
+    use crate::kind::GameKind;
     use eframe::egui;
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use std::sync::mpsc;
@@ -164,8 +171,9 @@ mod native {
         draw_one: CheckMenuItem,
         draw_three: CheckMenuItem,
         levels: Vec<(Difficulty, CheckMenuItem)>,
+        games: Vec<(GameKind, CheckMenuItem)>,
         /// Last state pushed to AppKit, so it is only touched on change.
-        shown: Option<(bool, bool, DrawMode, Difficulty)>,
+        shown: Option<(bool, bool, GameKind, DrawMode, Difficulty)>,
     }
 
     impl NativeMenu {
@@ -193,6 +201,10 @@ mod native {
             .ok()?;
             let undo = item(C::Undo, "Undo", Some("CmdOrCtrl+Z"));
             let stuck = item(C::AmIStuck, "Am I Stuck?", None);
+            let games = vec![
+                (GameKind::Klondike, check(C::GameKlondike, "Klondike", true)),
+                (GameKind::Pyramid, check(C::GamePyramid, "Pyramid", false)),
+            ];
             let draw_one = check(C::DrawOne, "Draw 1", true);
             let draw_three = check(C::DrawThree, "Draw 3", false);
             let levels: Vec<(Difficulty, CheckMenuItem)> = [C::LevelEasy, C::LevelMedium, C::LevelHard, C::LevelClassic]
@@ -215,6 +227,9 @@ mod native {
                     &stuck,
                     &sep(),
                     &item(C::Records, "Records...", None),
+                    &sep(),
+                    &games[0].1,
+                    &games[1].1,
                     &sep(),
                     &draw_one,
                     &draw_three,
@@ -279,7 +294,7 @@ mod native {
                     ctx.request_repaint();
                 }
             })));
-            Some(NativeMenu { _menu: menu, rx, undo, stuck, draw_one, draw_three, levels, shown: None })
+            Some(NativeMenu { _menu: menu, rx, undo, stuck, draw_one, draw_three, levels, games, shown: None })
         }
 
         pub fn poll(&self) -> Option<MenuCommand> {
@@ -287,11 +302,18 @@ mod native {
         }
 
         /// Keeps enabled and checked states in step with the game.
-        pub fn sync(&mut self, can_undo: bool, can_ask_stuck: bool, draw: DrawMode, level: Difficulty) {
-            if self.shown == Some((can_undo, can_ask_stuck, draw, level)) {
+        pub fn sync(&mut self, can_undo: bool, can_ask_stuck: bool, game: GameKind, draw: DrawMode, level: Difficulty) {
+            let state = (can_undo, can_ask_stuck, game, draw, level);
+            if self.shown == Some(state) {
                 return;
             }
-            self.shown = Some((can_undo, can_ask_stuck, draw, level));
+            self.shown = Some(state);
+            for (k, item) in &self.games {
+                item.set_checked(*k == game);
+            }
+            // Draw 1 / Draw 3 are Klondike's.
+            self.draw_one.set_enabled(game == GameKind::Klondike);
+            self.draw_three.set_enabled(game == GameKind::Klondike);
             self.stuck.set_enabled(can_ask_stuck);
             for (d, item) in &self.levels {
                 item.set_checked(*d == level);

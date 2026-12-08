@@ -46,6 +46,9 @@ player's settings.
 - `trash`: the first deal is binned as a surprise (trash can)
 - `help`, `about`, `settings`, `appearance`, `records`: opens that window
 
+`BETTER_SOLITAIRE_DEAL=<number>` starts the first game on that deal number
+(in whichever game the settings choose), shown as Classic.
+
 ## Settings
 
 Settings are stored as `settings.txt` (plain `key = value` lines) in:
@@ -87,6 +90,23 @@ These are ignored tests, run explicitly:
 `cargo test --release generate_unwinnable_pool -- --ignored --nocapture`
 regenerates data/unwinnable.txt: 100 deals per draw mode proven unwinnable
 by the normal solver and confirmed by the search without unproven pruning.
+
+## Pyramid
+
+Pyramid's rules, solver, grading and deal bank are all in src/pyramid.rs;
+its table, clicks and drags in src/app/pyramid_view.rs.
+
+- `N=2000 cargo test --release pyramid_stats -- --ignored --nocapture`:
+  winnable share, Unknowns and the ease spread over the first N deals, with
+  how many land in each level (cut-offs `EASY` and `MEDIUM`).
+- `cargo test --release generate_pyramid_bank -- --ignored --nocapture`
+  regenerates data/pyramid.txt: 400 deals per level and 100 unwinnable.
+  Every Pyramid verdict is a proof (the dead-card rule is sound, and
+  `pruning_agrees_with_plain_search` checks it), so no second solve is
+  needed.
+
+Demo states work in Pyramid as well when the settings folder picks it
+(`game = pyramid` in its settings.txt); `win` there plays the last King.
 
 ## Art review sheets
 

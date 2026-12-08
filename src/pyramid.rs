@@ -17,6 +17,7 @@ use crate::solver::{Fate, Verdict, fate_with};
 
 pub const ROWS: usize = 7;
 pub const PYRAMID: usize = 28;
+#[cfg_attr(not(test), allow(dead_code))]
 pub const STOCK: usize = 24;
 /// Times through the stock: the first, plus two recycles.
 pub const PASSES: u8 = 3;
@@ -169,10 +170,12 @@ impl Board {
         self.pyramid.iter().all(Option::is_none)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn pyramid_left(&self) -> usize {
         self.pyramid.iter().filter(|c| c.is_some()).count()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn apply(&mut self, act: Act) -> bool {
         match act {
             Act::Remove(a, b) => self.remove(a, b),
@@ -472,6 +475,7 @@ impl Solver<'_> {
 #[derive(Clone, Debug)]
 pub struct Report {
     pub verdict: Verdict,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub nodes: u64,
     /// For a winnable position, actions that win it.
     pub solution: Vec<Act>,
@@ -515,6 +519,7 @@ fn solve_with(board: &Board, budget: u64, cancel: Option<&AtomicBool>, prune: bo
 }
 
 /// Plays `acts` from `board`; None if one is illegal.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn replay(board: &Board, acts: &[Act]) -> Option<Board> {
     let mut b = board.clone();
     for &a in acts {
@@ -573,9 +578,11 @@ pub fn fate(line: &[Board], dealt_winnable: bool, cancel: Option<&AtomicBool>) -
 // and takes whatever pair is in front of it, sometimes not the best one.
 // How much of the pyramid it clears, on average, sets the level.
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub const TRIALS: u32 = 20;
 
 /// Plays one game; returns how many pyramid cards it cleared (28 is a win).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn play_simple(start: &Board, rng: &mut SplitMix64) -> u32 {
     let mut b = start.clone();
     for _ in 0..1000 {
@@ -613,6 +620,7 @@ pub fn play_simple(start: &Board, rng: &mut SplitMix64) -> u32 {
     (PYRAMID - b.pyramid_left()) as u32
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn ease(board: &Board, seed: u64) -> f32 {
     let mut rng = SplitMix64::new(seed ^ 0x9E7A_3D11);
     (0..TRIALS).map(|_| play_simple(board, &mut rng)).sum::<u32>() as f32 / TRIALS as f32
@@ -621,9 +629,12 @@ pub fn ease(board: &Board, seed: u64) -> f32 {
 /// Ease cut-offs (Easy at or above, Medium at or above), set from the
 /// measured distribution so the levels come out roughly 30/35/35 (see
 /// `pyramid_stats`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub const EASY: f32 = 27.2;
+#[cfg_attr(not(test), allow(dead_code))]
 pub const MEDIUM: f32 = 23.25;
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn level_for(ease: f32) -> Difficulty {
     if ease >= EASY {
         Difficulty::Easy
@@ -635,6 +646,7 @@ pub fn level_for(ease: f32) -> Difficulty {
 }
 
 /// None unless the deal is proven winnable.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn grade(seed: u64) -> Option<Difficulty> {
     let board = Board::deal(seed);
     (solve(&board, BUDGET, None).verdict == Verdict::Winnable).then(|| level_for(ease(&board, seed)))

@@ -57,6 +57,16 @@
 - The player's own picture as the table: file picker or drag and drop;
   Stretch, Fill (keeps shape, crops) or Tile; copied into the settings
   folder so the original can move
+- **Pyramid**: pairs to 13, Kings alone, three passes through the stock,
+  clear the pyramid to win. Click a card then its partner, drag one onto
+  the other, or click a card with only one partner to pair at once. Its own
+  solver (Kings first, a sound dead-card rule, cross-checked against the
+  plain search; about 1% Unknown on random deals), hints, "Am I stuck?",
+  after-the-fact verdicts, trash can, rage quit and records. Easy, Medium
+  and Hard from a bank of 400 graded deals each (data/pyramid.txt), plus
+  100 proven unwinnable for surprises
+- Game choice (Klondike or Pyramid) in the toolbar and Game menu; time,
+  moves, score and deal number in a status bar along the bottom
 - `scripts/publish-local.sh` installs the current build to
   ~/Applications/Better Solitaire.app for playing
 
@@ -66,17 +76,25 @@
   chop, gust of wind and cat are done (shuffle bag, no back-to-back
   repeats). Room for more later
 - **More game types**: a small, curated set of other solitaires (not a
-  giant collection like AisleRiot), e.g. Spider (1, 2 and 4 suits),
-  FreeCell, Pyramid, TriPeaks, Yukon. Each needs its own rules, layout and
+  giant collection like AisleRiot). Pyramid is done; next candidates are
+  Spider (1, 2 and 4 suits), FreeCell, TriPeaks, Yukon. Each needs its own rules, layout and
   hint logic; the solver, winnability and difficulty grading would be
   adapted per game where it makes sense (FreeCell deals are almost always
   winnable, Spider and Yukon need their own solvers)
 - App icon; Linux and Windows packaging
+- **Android** (under consideration): eframe/egui runs on Android, so the
+  game logic, solvers and drawing carry over. Work needed: an Android build
+  (cargo-ndk or xbuild, an APK, signing), touch-friendly layout for portrait
+  phones, bundled fonts for the card art, app storage paths, a picture
+  picker in place of the desktop file dialog, saving on pause, and no
+  celebration overlay window (celebrations stay inside the screen)
 - Reduce the solver's Unknown rate further. At 2M positions over 500 deals:
   draw-one 10%, draw-three 13% (down from 14% and 19% after the run-split
   pruning rule and restarts with perturbed move order)
 
 ## Look and feel (still to do)
 
-- Support for replaceable card art (loading a deck of SVG files)
+- **Your own picture on the card backs** (and maybe faces): any picture,
+  stretched or shrunk to fit the card (a photo of the dog, say). No SVG
+  needed; same import as the table picture
 - Never a four-colour deck: the user is colour-blind and finds it harder

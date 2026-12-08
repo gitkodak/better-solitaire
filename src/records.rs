@@ -1,4 +1,4 @@
-//! Personal records per draw mode and level: games played and won, win
+//! Personal records per game (Klondike draw 1, draw 3, Pyramid) and level: games played and won, win
 //! streaks, best time, fewest moves and highest score. Stored as
 //! `records.txt` next to the settings, in the same forgiving `key = value`
 //! form.
@@ -27,6 +27,42 @@ impl Stats {
     }
 }
 
+/// What records are kept apart by, besides the level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    Draw1,
+    Draw3,
+    Pyramid,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::Draw1, Mode::Draw3, Mode::Pyramid];
+
+    pub fn klondike(draw: DrawMode) -> Mode {
+        match draw {
+            DrawMode::One => Mode::Draw1,
+            DrawMode::Three => Mode::Draw3,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Draw1 => "Klondike draw 1",
+            Mode::Draw3 => "Klondike draw 3",
+            Mode::Pyramid => "Pyramid",
+        }
+    }
+
+    /// Short tab label.
+    pub fn tab(self) -> &'static str {
+        match self {
+            Mode::Draw1 => "Draw 1",
+            Mode::Draw3 => "Draw 3",
+            Mode::Pyramid => "Pyramid",
+        }
+    }
+}
+
 /// Something worth celebrating after a win.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewRecord {
@@ -39,14 +75,15 @@ pub enum NewRecord {
     BestStreak { streak: u32 },
 }
 
-pub type Key = (DrawMode, Difficulty);
+pub type Key = (Mode, Difficulty);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Records {
     map: HashMap<Key, Stats>,
 }
 
-const MODES: [(DrawMode, &str); 2] = [(DrawMode::One, "draw1"), (DrawMode::Three, "draw3")];
+// Stable names for the file ("draw1" and "draw3" predate Pyramid).
+const MODES: [(Mode, &str); 3] = [(Mode::Draw1, "draw1"), (Mode::Draw3, "draw3"), (Mode::Pyramid, "pyramid")];
 const LEVELS: [(Difficulty, &str); 4] = [
     (Difficulty::Easy, "easy"),
     (Difficulty::Medium, "medium"),
@@ -55,12 +92,12 @@ const LEVELS: [(Difficulty, &str); 4] = [
 ];
 
 impl Records {
-    pub fn get(&self, mode: DrawMode, level: Difficulty) -> Stats {
+    pub fn get(&self, mode: Mode, level: Difficulty) -> Stats {
         self.map.get(&(mode, level)).cloned().unwrap_or_default()
     }
 
     /// Records a win and returns what it improved, best first.
-    pub fn record_win(&mut self, mode: DrawMode, level: Difficulty, secs: u64, moves: u32, score: i32) -> Vec<NewRecord> {
+    pub fn record_win(&mut self, mode: Mode, level: Difficulty, secs: u64, moves: u32, score: i32) -> Vec<NewRecord> {
         let s = self.map.entry((mode, level)).or_default();
         let first = s.won == 0;
         let mut new = Vec::new();
@@ -93,7 +130,7 @@ impl Records {
     }
 
     /// A game given up on (abandoned or rage quit): ends the streak.
-    pub fn record_loss(&mut self, mode: DrawMode, level: Difficulty) {
+    pub fn record_loss(&mut self, mode: Mode, level: Difficulty) {
         let s = self.map.entry((mode, level)).or_default();
         s.played += 1;
         s.streak = 0;
@@ -175,7 +212,7 @@ pub fn save(dir: &Path, records: &Records) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    const M: DrawMode = DrawMode::One;
+    const M: Mode = Mode::Draw1;
     const L: Difficulty = Difficulty::Medium;
 
     #[test]
@@ -212,19 +249,21 @@ mod tests {
     #[test]
     fn modes_and_levels_are_kept_apart() {
         let mut r = Records::default();
-        r.record_win(DrawMode::One, Difficulty::Easy, 100, 90, 1000);
-        r.record_loss(DrawMode::Three, Difficulty::Hard);
-        assert_eq!(r.get(DrawMode::One, Difficulty::Hard), Stats::default());
-        assert_eq!(r.get(DrawMode::Three, Difficulty::Hard).played, 1);
+        r.record_win(Mode::Draw1, Difficulty::Easy, 100, 90, 1000);
+        r.record_loss(Mode::Draw3, Difficulty::Hard);
+        assert_eq!(r.get(Mode::Draw1, Difficulty::Hard), Stats::default());
+        assert_eq!(r.get(Mode::Draw3, Difficulty::Hard).played, 1);
     }
 
     #[test]
     fn round_trips_and_tolerates_junk() {
         let mut r = Records::default();
         r.record_win(M, L, 300, 120, 900);
-        r.record_win(DrawMode::Three, Difficulty::Classic, 500, 200, -5);
+        r.record_win(Mode::Draw3, Difficulty::Classic, 500, 200, -5);
         r.record_loss(M, Difficulty::Hard);
+        r.record_win(Mode::Pyramid, Difficulty::Easy, 90, 40, 300);
         assert_eq!(Records::from_text(&r.to_text()), r);
+        assert!(r.to_text().contains("pyramid.easy.won = 1"));
         let junk = Records::from_text("draw1.medium.won = 9\ndraw1.medium.played = 3\nnope\ndraw9.easy.won = 1\ndraw1.medium.best_time = soon\n");
         let s = junk.get(M, L);
         assert_eq!((s.played, s.won, s.best_time), (3, 3, None), "won capped at played");

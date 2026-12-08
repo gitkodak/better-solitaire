@@ -5,6 +5,10 @@
 //! what a person sees (no peeking at face-down cards) plays each deal many
 //! times with some randomness in its choices, and its win rate decides the
 //! level. Classic is a plain random shuffle with no promise of a win.
+//!
+//! Grading runs offline (it builds data/deals.txt), so the app itself only
+//! uses `Difficulty`.
+#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::cards::SplitMix64;
 use crate::game::{Board, DrawMode, PileId};

@@ -8,6 +8,7 @@ mod deal_bank;
 mod difficulty;
 mod game;
 mod help;
+mod kind;
 mod picture;
 mod pyramid;
 mod rage;

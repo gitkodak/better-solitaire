@@ -1,9 +1,20 @@
 # Better Solitaire help
 
+## The games
+
+Pick a game from the menu in the toolbar (or the Game menu on a Mac):
+
+- **Klondike**: the classic. Build the four suits up from Ace to King.
+- **Pyramid**: clear a pyramid of cards by pairing cards that add up to 13.
+  See **Pyramid** below.
+
+Like the other choices, it applies to your next game, or straight away if you
+have not moved yet.
+
 ## The goal
 
-Move all 52 cards to the four foundation piles at the top right, one pile per
-suit, in order from Ace up to King.
+In Klondike, move all 52 cards to the four foundation piles at the top right,
+one pile per suit, in order from Ace up to King.
 
 ## The table
 
@@ -49,6 +60,30 @@ to get, the easier the deal. Draw 1 and draw 3 are graded separately.
 Like the draw setting, a new level applies to your next game, or straight
 away if you have not moved yet.
 
+## Pyramid
+
+28 cards are dealt face up in a pyramid of seven rows, each card partly
+covered by the two cards below it. The other 24 cards are the stock.
+
+- A card is **free** once both cards covering it are gone. The bottom row
+  starts free.
+- Remove free cards in **pairs that add up to 13**: Ace (1) and Queen (12),
+  2 and Jack (11), 3 and 10, 4 and 9, 5 and 8, 6 and 7.
+- A **King** (13) is removed on its own.
+- Click the **stock** to turn a card onto the waste. The top waste card is
+  free too, and pairs with a pyramid card the same way.
+- When the stock runs out, click it to turn the waste back over. You get
+  **three passes** through the stock in all (shown under the stock).
+- **Clear the pyramid to win.** Cards left in the stock or waste don't
+  matter.
+
+To pair cards, click one and then its partner, or drag one onto the other.
+If a card has only one possible partner on the table, clicking it pairs them
+straight away. Click a King to remove it.
+
+Hint, Undo, Am I stuck?, the trash can, rage quit and records all work in
+Pyramid too, and Easy, Medium and Hard deals are always winnable.
+
 ## Moving cards
 
 - **Click** a card to send it to the best spot: its foundation if it fits
@@ -84,8 +119,8 @@ Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
 
 ## Records
 
-The game keeps your records separately for each level and for draw 1 and
-draw 3: games played and won, your win rate, your current and best winning
+The game keeps your records separately for each level and for each game
+(Klondike draw 1, Klondike draw 3, and Pyramid): games played and won, your win rate, your current and best winning
 streaks, and your best time, fewest moves, and highest score (from wins).
 
 Beat a record and the win box shows a gold ribbon for it. Your first win at a
@@ -100,6 +135,8 @@ reset them.
 
 ## Scoring
 
+In Klondike:
+
 - Waste to tableau: +5
 - Any card to a foundation: +10
 - Turning over a tableau card: +5
@@ -107,6 +144,13 @@ reset them.
 - Turning the waste back over: -100 in draw 1, -20 in draw 3
 - Time: -2 points every 10 seconds
 - Winning in 30 seconds or more earns a time bonus
+
+In Pyramid:
+
+- Each card removed from the pyramid: +5
+- Each card from the waste used in a pair: +2
+- Turning the waste back over: -20
+- The same time penalty and win bonus as Klondike
 
 The score never goes below zero. Undo restores your score but still counts as a
 move.
@@ -147,8 +191,9 @@ without giving away how. (Use **Hint** if you want a move.)
 Had enough? **Rage quit** gives up with style, in one of several ways picked
 at random (and never the same one twice in a row): a punch that cracks the
 table, an arm that sweeps it clear, a kick, a table flip, a karate chop that
-splits the table in two, a gust of wind, or a cat with opinions. Then you find out whether you could still have won, or whether
-the game was already lost (or never winnable at all).
+splits the table in two, a gust of wind, or a cat with opinions. Then you
+find out whether you could still have won, or whether the game was already
+lost (or never winnable at all).
 
 ## Keyboard
 
@@ -164,8 +209,8 @@ the game was already lost (or never winnable at all).
 On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
-- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Records, Draw 1 or
-  Draw 3, and the difficulty level.
+- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Records, Klondike
+  or Pyramid, Draw 1 or Draw 3 (Klondike), and the difficulty level.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
@@ -210,9 +255,12 @@ Red suits use a bright red so they stand out clearly from black ones.
 
 ## Deal numbers
 
-Every game shows its deal number and level in the toolbar. The same number
-always produces the same deal.
+Every game shows its deal number and level in the status bar at the bottom
+of the window, next to the time, moves and score. The same number always
+produces the same deal.
 
 ## Coming soon
 
+- **More games**, such as Spider and FreeCell.
+- **Your own picture on the card backs.**
 - **More ways to rage quit.**

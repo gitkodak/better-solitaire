@@ -1,4 +1,7 @@
 //! The window: toolbar, board painting, pointer handling, animation hookup.
+//! Klondike is drawn and played here; Pyramid's table is in `pyramid_view`.
+
+mod pyramid_view;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,8 +22,10 @@ use crate::difficulty::Difficulty;
 use crate::celebrate::{BlastSetup, Celebration, Setup, Style, Throw};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::help::{self, MenuCommand};
+use crate::kind::GameKind;
+use crate::pyramid;
 use crate::rage::{self as rage_fx, Crack, Style as RageStyle};
-use crate::records::{self, NewRecord, Records};
+use crate::records::{self, Mode as RecordMode, NewRecord, Records};
 use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
 use crate::picture;
@@ -374,7 +379,18 @@ struct ActiveCelebration {
 }
 
 pub struct SolitaireApp {
+    /// The game for the next deal, and the one on the table.
+    kind: GameKind,
+    playing: GameKind,
+    /// Klondike's state (used while `playing` is Klondike).
     game: Game,
+    /// Pyramid's state, the card picked up for pairing, a dragged card (and
+    /// where it was grabbed), and Pyramid hints.
+    pyr: pyramid::Game,
+    pyr_sel: Option<pyramid::Spot>,
+    pyr_drag: Option<(pyramid::Spot, Vec2)>,
+    pyr_hint_job: Option<pyramid_view::PyHintJob>,
+    pyr_hint: Option<(pyramid::Act, Instant)>,
     /// Mode for the next deal; can differ from the current game's mode.
     draw_mode: DrawMode,
     /// Level for the next deal, and the level of the deal being played.
@@ -417,7 +433,7 @@ pub struct SolitaireApp {
     win_records: Vec<NewRecord>,
     win_shown: Option<Instant>,
     show_records: bool,
-    records_tab: DrawMode,
+    records_tab: RecordMode,
     confirm_reset: bool,
     trash: Option<(TrashCan, TrashReason)>,
     /// This deal is a surprise unwinnable one; bin it once it has landed.
@@ -428,7 +444,9 @@ pub struct SolitaireApp {
     /// Optional mid-game trash can, and its per-game state.
     midgame_trash: bool,
     midgame_rolled: bool,
-    midgame_job: Option<(mpsc::Receiver<Verdict>, Board)>,
+    /// The check and the move count it was for (moves only ever go up, so
+    /// the count identifies the position).
+    midgame_job: Option<(mpsc::Receiver<Verdict>, u32)>,
     /// A short message over the bottom of the table, and when it appeared.
     notice: Option<(String, Instant)>,
     /// Background verdict on the game just abandoned (for the notice).
@@ -439,6 +457,8 @@ pub struct SolitaireApp {
     demo_rage: bool,
     /// `BETTER_SOLITAIRE_DEMO=abandon`: play a few moves, then start over.
     demo_abandon: bool,
+    /// `BETTER_SOLITAIRE_DEMO=win` in Pyramid: play the last King.
+    demo_pyr_win: bool,
     show_help: bool,
     show_about: bool,
     show_appearance: bool,
@@ -517,7 +537,10 @@ fn ribbon_text(r: NewRecord, level: &str, mode: &str) -> (String, String) {
 /// A gold ribbon that slides in, bursts a few sparks, then gently pulses.
 /// `t` is seconds since it should start appearing (negative: not yet).
 fn paint_ribbon(ui: &mut egui::Ui, title: &str, detail: &str, t: f32) {
-    let size = vec2(330.0, 40.0);
+    // Wide enough for both texts, whatever the game and level names.
+    let text_w = |s: &str, size: f32| ui.painter().layout_no_wrap(s.to_owned(), FontId::proportional(size), Color32::WHITE).size().x;
+    let needed = text_w(title, 17.0) + text_w(detail, 13.0) + 2.0 * 12.0 + 18.0 + 24.0;
+    let size = vec2(needed.max(330.0), 40.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if t <= 0.0 {
         return;
@@ -579,6 +602,16 @@ fn demo_win_board() -> Board {
     b
 }
 
+/// Pyramid one move from a win: only a King left in the pyramid.
+fn demo_pyramid_win_board() -> pyramid::Board {
+    let mut b = pyramid::Board::deal(1);
+    let king = (0..pyramid::PYRAMID).find(|&i| b.pyramid[i].is_some_and(|c| c.rank == 13)).unwrap_or(0);
+    let keep = b.pyramid[king].take();
+    b.removed = b.pyramid.iter_mut().filter_map(Option::take).collect();
+    b.pyramid[pyramid::PYRAMID - 1] = keep;
+    b
+}
+
 impl SolitaireApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
@@ -591,19 +624,45 @@ impl SolitaireApp {
         let saved = settings_dir.as_deref().map(settings::load).unwrap_or_default();
         let draw_mode = saved.draw_mode;
         let difficulty = saved.difficulty;
+        let kind = saved.game;
         let mut rng = SplitMix64::new(random_seed());
-        let (seed, game_difficulty) = deal_for(draw_mode, difficulty, &mut rng, 0);
+        let (seed, mut game_difficulty) = deal_for(draw_mode, difficulty, &mut rng, 0);
         let mut game = Game::new(seed, draw_mode);
+        let mut pyr = pyramid::Game::new(1);
+        if kind == GameKind::Pyramid {
+            let (seed, level) = pyramid::deal_for(difficulty, &mut rng, 0);
+            pyr = pyramid::Game::new(seed);
+            game_difficulty = level;
+        }
+        // A particular deal for the first game (Classic: its level is unknown).
+        if let Some(seed) = std::env::var("BETTER_SOLITAIRE_DEAL").ok().and_then(|v| v.parse::<u64>().ok()) {
+            game = Game::new(seed, draw_mode);
+            pyr = pyramid::Game::new(seed);
+            game_difficulty = Difficulty::Classic;
+        }
         match demo.as_str() {
-            "win" => game.board = demo_win_board(),
+            "win" => {
+                game.board = demo_win_board();
+                pyr.board = demo_pyramid_win_board();
+            }
             // "Am I stuck?" already unlocked.
-            "stuck" => game.moves = STUCK_MIN_MOVES,
+            "stuck" => {
+                game.moves = STUCK_MIN_MOVES;
+                pyr.moves = STUCK_MIN_MOVES;
+            }
             // A deal where the first winning line starts in the stock.
             "hint" => game = Game::new(523_323_127, draw_mode),
             _ => {}
         }
         SolitaireApp {
+            kind,
+            playing: kind,
             game,
+            pyr,
+            pyr_sel: None,
+            pyr_drag: None,
+            pyr_hint_job: None,
+            pyr_hint: None,
             difficulty,
             game_difficulty,
             draw_mode,
@@ -637,7 +696,7 @@ impl SolitaireApp {
             win_records: Vec::new(),
             win_shown: None,
             show_records: demo == "records",
-            records_tab: draw_mode,
+            records_tab: if kind == GameKind::Pyramid { RecordMode::Pyramid } else { RecordMode::klondike(draw_mode) },
             confirm_reset: false,
             trash: None,
             game_surprise: false,
@@ -651,6 +710,7 @@ impl SolitaireApp {
             stuck_job: None,
             demo_rage: demo.starts_with("rage"),
             demo_abandon: demo == "abandon",
+            demo_pyr_win: demo == "win" && kind == GameKind::Pyramid,
             show_help: demo == "help",
             show_about: demo == "about",
             show_appearance: demo == "appearance",
@@ -672,8 +732,83 @@ impl SolitaireApp {
         }
     }
 
+    fn won(&self) -> bool {
+        match self.playing {
+            GameKind::Klondike => self.game.board.is_won(),
+            GameKind::Pyramid => self.pyr.board.is_won(),
+        }
+    }
+
+    fn moves(&self) -> u32 {
+        match self.playing {
+            GameKind::Klondike => self.game.moves,
+            GameKind::Pyramid => self.pyr.moves,
+        }
+    }
+
+    fn seed(&self) -> u64 {
+        match self.playing {
+            GameKind::Klondike => self.game.seed,
+            GameKind::Pyramid => self.pyr.seed,
+        }
+    }
+
+    /// Points from play, before the time penalty and win bonus.
+    fn play_points(&self) -> i32 {
+        match self.playing {
+            GameKind::Klondike => self.game.score,
+            GameKind::Pyramid => self.pyr.score,
+        }
+    }
+
+    fn can_undo_game(&self) -> bool {
+        match self.playing {
+            GameKind::Klondike => self.game.can_undo(),
+            GameKind::Pyramid => self.pyr.can_undo(),
+        }
+    }
+
+    fn record_mode(&self) -> RecordMode {
+        match self.playing {
+            GameKind::Klondike => RecordMode::klondike(self.game.draw_mode),
+            GameKind::Pyramid => RecordMode::Pyramid,
+        }
+    }
+
+    /// Card width on screen right now.
+    fn card_w_now(&self) -> f32 {
+        match self.playing {
+            GameKind::Klondike => fit_card_width(self.card_w, self.board_area),
+            GameKind::Pyramid => pyramid_view::fit_width(self.card_w, self.board_area),
+        }
+    }
+
+    /// Every card on the table, whether it shows its face, and where it is
+    /// drawn right now (cards inside a pile report the pile's place).
+    fn table_cards(&self) -> Vec<(Card, Rect)> {
+        match self.playing {
+            GameKind::Klondike => {
+                let rects = self.card_rects(&self.layout());
+                let board = &self.game.board;
+                ALL_PILES.iter().flat_map(|&p| board.pile(p).iter()).map(|c| (*c, rects[&key(*c)])).collect()
+            }
+            GameKind::Pyramid => {
+                let rects = self.pyr_card_rects(&self.pyr_layout());
+                let b = &self.pyr.board;
+                b.stock
+                    .iter()
+                    .chain(&b.waste)
+                    .chain(&b.removed)
+                    .chain(b.pyramid.iter().flatten())
+                    .map(|c| (*c, rects[&key(*c)]))
+                    .collect()
+            }
+        }
+    }
+
     fn current_settings(&self) -> Settings {
         Settings {
+            game: self.kind,
             draw_mode: self.draw_mode,
             difficulty: self.difficulty,
             card_w: self.card_w,
@@ -729,6 +864,17 @@ impl SolitaireApp {
     /// game (see `solver::fate`).
     fn judge_game(&self) -> mpsc::Receiver<Fate> {
         let (tx, rx) = mpsc::channel();
+        if self.playing == GameKind::Pyramid {
+            let line = self.pyr.line();
+            // Banked deals are already proven winnable.
+            let dealt_winnable = self.game_difficulty != Difficulty::Classic
+                && !self.game_surprise
+                && line[0] == pyramid::Board::deal(self.pyr.seed);
+            std::thread::spawn(move || {
+                let _ = tx.send(pyramid::fate(&line, dealt_winnable, None));
+            });
+            return rx;
+        }
         let line = self.game.line();
         let mode = self.game.draw_mode;
         // Banked deals are already proven winnable.
@@ -746,18 +892,35 @@ impl SolitaireApp {
 
     /// "Am I stuck?" opens up after this much play in the current game.
     fn stuck_unlocked(&self) -> bool {
-        self.timer.elapsed() >= STUCK_MIN_TIME && self.game.moves >= STUCK_MIN_MOVES
+        self.timer.elapsed() >= STUCK_MIN_TIME && self.moves() >= STUCK_MIN_MOVES
+    }
+
+    /// Works out in the background whether the game on the table can still
+    /// be won.
+    fn check_winnable(&self, budget: u64) -> mpsc::Receiver<Verdict> {
+        let (tx, rx) = mpsc::channel();
+        match self.playing {
+            GameKind::Klondike => {
+                let (board, mode) = (self.game.board.clone(), self.game.draw_mode);
+                std::thread::spawn(move || {
+                    let _ = tx.send(solver::solve(&board, mode, budget, None).verdict);
+                });
+            }
+            GameKind::Pyramid => {
+                let board = self.pyr.board.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(pyramid::solve(&board, budget, None).verdict);
+                });
+            }
+        }
+        rx
     }
 
     fn ask_stuck(&mut self) {
-        if !self.stuck_unlocked() || self.stuck_job.is_some() || self.rage.is_some() || self.game.board.is_won() {
+        if !self.stuck_unlocked() || self.stuck_job.is_some() || self.rage.is_some() || self.won() {
             return;
         }
-        let (tx, rx) = mpsc::channel();
-        let (board, mode) = (self.game.board.clone(), self.game.draw_mode);
-        std::thread::spawn(move || {
-            let _ = tx.send(solver::solve(&board, mode, 2_000_000, None).verdict);
-        });
+        let rx = self.check_winnable(2_000_000);
         self.stuck_job = Some(rx);
         self.show_notice("Checking...");
     }
@@ -811,8 +974,8 @@ impl SolitaireApp {
     /// A game given up on counts against the streak (surprise deals, which
     /// can't be won, don't count at all).
     fn record_loss(&mut self) {
-        if self.game.moves > 0 && !self.game_surprise && !self.game.board.is_won() {
-            self.records.record_loss(self.game.draw_mode, self.game_difficulty);
+        if self.moves() > 0 && !self.game_surprise && !self.won() {
+            self.records.record_loss(self.record_mode(), self.game_difficulty);
             self.save_records();
         }
     }
@@ -822,14 +985,14 @@ impl SolitaireApp {
             return;
         }
         let secs = self.timer.elapsed().as_secs();
-        let score = scoring::display_score(self.game.score, secs, true);
-        self.win_records = self.records.record_win(self.game.draw_mode, self.game_difficulty, secs, self.game.moves, score);
+        let score = scoring::display_score(self.play_points(), secs, true);
+        self.win_records = self.records.record_win(self.record_mode(), self.game_difficulty, secs, self.moves(), score);
         self.save_records();
     }
 
     fn new_game(&mut self) {
         // Abandoning a game in progress: say afterwards whether it was lost.
-        let abandoned = self.game.moves > 0 && !self.game.board.is_won() && self.rage.is_none();
+        let abandoned = self.moves() > 0 && !self.won() && self.rage.is_none();
         if abandoned {
             self.record_loss();
         }
@@ -840,17 +1003,33 @@ impl SolitaireApp {
         if !abandoned {
             self.notice = None;
         }
-        let (mut seed, level) = deal_for(self.draw_mode, self.difficulty, &mut self.rng, self.game.seed);
+        let kind = self.kind;
+        let last = if self.playing == kind { self.seed() } else { 0 };
+        let (mut seed, level) = match kind {
+            GameKind::Klondike => deal_for(self.draw_mode, self.difficulty, &mut self.rng, last),
+            GameKind::Pyramid => pyramid::deal_for(self.difficulty, &mut self.rng, last),
+        };
         let roll_surprise = !std::mem::take(&mut self.force_real)
             && level != Difficulty::Classic
             && self.rng.below(1000) < SURPRISE_PER_MILLE;
-        let surprise = roll_surprise.then(|| deal_bank::pick_unwinnable(self.draw_mode, &mut self.rng)).flatten();
+        let surprise = roll_surprise
+            .then(|| match kind {
+                GameKind::Klondike => deal_bank::pick_unwinnable(self.draw_mode, &mut self.rng),
+                GameKind::Pyramid => pyramid::pick_unwinnable(&mut self.rng),
+            })
+            .flatten();
         if let Some(s) = surprise {
             seed = s;
         }
         self.game_surprise = surprise.is_some();
         self.surprise_pending = surprise.is_some();
-        self.game = Game::new(seed, self.draw_mode);
+        self.playing = kind;
+        match kind {
+            GameKind::Klondike => self.game = Game::new(seed, self.draw_mode),
+            GameKind::Pyramid => self.pyr = pyramid::Game::new(seed),
+        }
+        self.pyr_sel = None;
+        self.pyr_drag = None;
         self.game_difficulty = level;
         self.trash = None;
         self.midgame_rolled = false;
@@ -870,11 +1049,16 @@ impl SolitaireApp {
         if let Some(job) = self.hint_job.take() {
             job.cancel.store(true, Ordering::Relaxed);
         }
+        self.cancel_pyr_hint();
         self.hint = None;
         self.hint_note = None;
     }
 
     fn request_hint(&mut self) {
+        if self.playing == GameKind::Pyramid {
+            self.request_pyr_hint();
+            return;
+        }
         if self.game.board.is_won() || self.hint_job.is_some() || self.rage.is_some() || self.trash.is_some() {
             return;
         }
@@ -1003,22 +1187,16 @@ impl SolitaireApp {
             || self.midgame_rolled
             || self.game_surprise
             || self.game_difficulty == Difficulty::Classic
-            || self.game.board.is_won()
+            || self.won()
         {
             return;
         }
-        let (tx, rx) = mpsc::channel();
-        let (board, mode) = (self.game.board.clone(), self.game.draw_mode);
-        let b = board.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(solver::solve(&b, mode, 500_000, None).verdict);
-        });
         // Only the latest position matters; older checks are dropped.
-        self.midgame_job = Some((rx, board));
+        self.midgame_job = Some((self.check_winnable(500_000), self.moves()));
     }
 
     fn poll_midgame(&mut self) {
-        let Some((rx, board)) = &self.midgame_job else { return };
+        let Some((rx, at_moves)) = &self.midgame_job else { return };
         let verdict = match rx.try_recv() {
             Ok(v) => v,
             Err(mpsc::TryRecvError::Empty) => return,
@@ -1026,7 +1204,7 @@ impl SolitaireApp {
         };
         // An undo can make a lost game winnable again: only act on a
         // verdict for the position still on the table.
-        let current = *board == self.game.board;
+        let current = *at_moves == self.moves();
         self.midgame_job = None;
         if verdict == Verdict::Unwinnable && current && self.trash.is_none() && self.rage.is_none() {
             self.midgame_rolled = true;
@@ -1044,15 +1222,10 @@ impl SolitaireApp {
         self.clear_hint();
         self.drag = None;
         self.tweens.clear();
-        let layout = self.layout();
-        let rects = self.card_rects(&layout);
-        let board = &self.game.board;
-        let cards = ALL_PILES
-            .iter()
-            .flat_map(|&p| board.pile(p).iter())
-            .map(|c| (key(*c), c.face_up, rects[&key(*c)]))
-            .collect();
-        self.trash = Some((TrashCan::new(cards, self.board_area, layout.w), reason));
+        self.pyr_sel = None;
+        self.pyr_drag = None;
+        let cards = self.table_cards().into_iter().map(|(c, r)| (key(c), c.face_up, r)).collect();
+        self.trash = Some((TrashCan::new(cards, self.board_area, self.card_w_now()), reason));
     }
 
     fn trash_step(&mut self, ctx: &egui::Context) {
@@ -1133,6 +1306,10 @@ impl SolitaireApp {
 
     /// Deals the tableau out of the stock, one card at a time.
     fn animate_deal(&mut self) {
+        if self.playing == GameKind::Pyramid {
+            self.pyr_animate_deal();
+            return;
+        }
         let layout = self.layout();
         let from = layout.slot(PileId::Stock);
         let dur = self.anim_duration();
@@ -1149,10 +1326,17 @@ impl SolitaireApp {
 
     fn undo(&mut self) {
         // A won game is over (and already in the records).
-        if self.trash.is_some() || self.game.board.is_won() {
+        if self.trash.is_some() || self.won() {
             return;
         }
-        self.perform(&[], |g| g.undo());
+        match self.playing {
+            GameKind::Klondike => {
+                self.perform(&[], |g| g.undo());
+            }
+            GameKind::Pyramid => {
+                self.pyr_perform(&[], |g| g.undo());
+            }
+        }
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -1180,7 +1364,11 @@ impl SolitaireApp {
     }
 
     fn auto_complete_step(&mut self, ctx: &egui::Context) {
-        if self.drag.is_some() || self.rage.is_some() || !self.game.board.can_auto_complete() {
+        if self.playing != GameKind::Klondike
+            || self.drag.is_some()
+            || self.rage.is_some()
+            || !self.game.board.can_auto_complete()
+        {
             return;
         }
         let step = self.anim_duration().mul_f32(0.45).max(Duration::from_millis(16));
@@ -1215,7 +1403,7 @@ impl SolitaireApp {
     /// off. Meanwhile the solver works out whether the game could be won.
     /// Rage quit in a random style (or the given one, for dev mode).
     fn rage_quit(&mut self) {
-        if self.rage.is_some() || self.trash.is_some() || self.game.board.is_won() {
+        if self.rage.is_some() || self.trash.is_some() || self.won() {
             return;
         }
         let style = rage_fx::next_style(&mut self.rage_bag, self.rage_last, &mut self.rng);
@@ -1224,17 +1412,19 @@ impl SolitaireApp {
     }
 
     fn rage_quit_as(&mut self, style: RageStyle) {
-        if self.rage.is_some() || self.trash.is_some() || self.game.board.is_won() {
+        if self.rage.is_some() || self.trash.is_some() || self.won() {
             return;
         }
         self.clear_hint();
         self.drag = None;
+        self.pyr_drag = None;
+        self.pyr_sel = None;
         self.tweens.clear();
         self.celebration = None;
         self.timer.stop();
         let a = self.board_area;
         let (fx, fy) = (self.rng.below(1000) as f32 / 1000.0, self.rng.below(1000) as f32 / 1000.0);
-        let card_w = fit_card_width(self.card_w, self.board_area);
+        let card_w = self.card_w_now();
         let sweep_dir = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
         let (impact, crack) = match style {
             RageStyle::Punch => (
@@ -1257,17 +1447,32 @@ impl SolitaireApp {
             RageStyle::Cat => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.42), None),
         };
         let seam = if style == RageStyle::Chop { rage_fx::chop_seam(self.rng.next_u64(), a, card_w) } else { Vec::new() };
-        // The cat swats three of the cards it can reach: column tops.
-        let mut tops: Vec<Card> = self.game.board.tableau.iter().filter_map(|p| p.last().copied()).collect();
+        // The cat swats three of the cards it can reach: column tops, or
+        // Pyramid's free cards.
+        let mut tops: Vec<(Card, f32)> = match self.playing {
+            GameKind::Klondike => {
+                let layout = self.layout();
+                (0..7)
+                    .filter_map(|col| {
+                        let c = self.game.board.tableau[col].last()?;
+                        Some((*c, layout.slot(PileId::Tableau(col)).center().x))
+                    })
+                    .collect()
+            }
+            GameKind::Pyramid => {
+                let layout = self.pyr_layout();
+                (0..pyramid::PYRAMID)
+                    .filter(|&i| self.pyr.board.is_free(i))
+                    .map(|i| (self.pyr.board.pyramid[i].expect("free"), layout.slot(pyramid_view::Place::Pyramid(i)).center().x))
+                    .collect()
+            }
+        };
         let mut swats = [((1, Suit::Spades), 1.0); 3];
-        let layout = self.layout();
         for slot in swats.iter_mut() {
             if tops.is_empty() {
                 break;
             }
-            let c = tops.remove(self.rng.below(tops.len() as u64) as usize);
-            let col = self.game.board.tableau.iter().position(|p| p.last() == Some(&c)).unwrap_or(0);
-            let x = layout.slot(PileId::Tableau(col)).center().x;
+            let (c, x) = tops.remove(self.rng.below(tops.len() as u64) as usize);
             *slot = (key(c), if x < impact.x { -1.0 } else { 1.0 });
         }
 
@@ -1323,14 +1528,10 @@ impl SolitaireApp {
         }
         rage.launched = true;
         let (bounds, overlay, origin) = self.fly_area(ctx);
-        let layout = self.layout();
-        let rects = self.card_rects(&layout);
-        let board = &self.game.board;
-        let cards = ALL_PILES
-            .iter()
-            .flat_map(|&p| board.pile(p).iter())
-            .map(|c| (key(*c), c.face_up, rects[&key(*c)].center() + origin.to_vec2()))
-            .collect();
+        let table = self.table_cards();
+        let card_w = self.card_w_now();
+        let card_size = vec2(card_w, card_w * ASPECT);
+        let cards = table.iter().map(|(c, r)| (key(*c), c.face_up, r.center() + origin.to_vec2())).collect();
         let rage = self.rage.as_ref().expect("checked");
         let impact = rage.impact + origin.to_vec2();
         let area = self.board_area.translate(origin.to_vec2());
@@ -1339,17 +1540,15 @@ impl SolitaireApp {
             RageStyle::Kick => Throw::Kick { origin: impact },
             RageStyle::Sweep => Throw::Sweep { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::SWEEP_SPEED },
             RageStyle::Flip => Throw::Flip { top: area.top(), bottom: area.bottom(), center_x: area.center().x },
-            RageStyle::Chop => Throw::Chop { seam_x: impact.x, gap: layout.w * 1.2 },
+            RageStyle::Chop => Throw::Chop { seam_x: impact.x, gap: card_w * 1.2 },
             RageStyle::Wind => Throw::Wind { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::WIND_SPEED },
             RageStyle::Cat => Throw::Cat { center: impact, sit: rage_fx::CAT_SIT },
         };
         // The cat's swats go at their own moments.
         let delays = (rage.style == RageStyle::Cat).then(|| {
-            let board = &self.game.board;
-            ALL_PILES
+            table
                 .iter()
-                .flat_map(|&p| board.pile(p).iter())
-                .map(|c| {
+                .map(|(c, _)| {
                     rage.swats
                         .iter()
                         .position(|(k, _)| *k == key(*c))
@@ -1362,7 +1561,7 @@ impl SolitaireApp {
             cards,
             throw,
             delays,
-            card_size: layout.size(),
+            card_size,
             bounds,
             seed: self.rng.next_u64(),
         });
@@ -1422,7 +1621,7 @@ impl SolitaireApp {
     fn paint_rage_limb(&self, painter: &egui::Painter) {
         if self.celebration.is_none() {
             if let Some(rage) = &self.rage {
-                paint_limb(rage, self.board_area, fit_card_width(self.card_w, self.board_area), painter, Vec2::ZERO);
+                paint_limb(rage, self.board_area, self.card_w_now(), painter, Vec2::ZERO);
             }
         }
     }
@@ -1442,7 +1641,7 @@ impl SolitaireApp {
             }
             Some(Fate::Unknown) => "The solver couldn't tell whether this game could have been won.".to_string(),
         };
-        let stats = format!("Time {}   Moves {}", fmt_time(self.timer.elapsed()), self.game.moves);
+        let stats = format!("Time {}   Moves {}", fmt_time(self.timer.elapsed()), self.moves());
         egui::Area::new(egui::Id::unique("rage"))
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
@@ -1462,17 +1661,22 @@ impl SolitaireApp {
 
     fn start_celebration(&mut self, ctx: &egui::Context, foundations: [Vec<CardKey>; 4]) {
         let (bounds, overlay, origin) = self.fly_area(ctx);
-        let layout = self.layout();
+        let card_w = self.card_w_now();
+        let card_size = vec2(card_w, card_w * ASPECT);
         let foundations = std::array::from_fn(|f| {
-            let center = layout.slot(PileId::Foundation(f)).center() + origin.to_vec2();
-            (foundations[f].clone(), center)
+            // Pyramid's cleared cards all leave from the one pile.
+            let slot = match self.playing {
+                GameKind::Klondike => self.layout().slot(PileId::Foundation(f)),
+                GameKind::Pyramid => self.pyr_layout().slot(pyramid_view::Place::Removed),
+            };
+            (foundations[f].clone(), slot.center() + origin.to_vec2())
         });
         let style = Style::ALL[self.rng.below(Style::ALL.len() as u64) as usize];
         let sim = Celebration::new(
             style,
             Setup {
                 foundations,
-                card_size: layout.size(),
+                card_size,
                 bounds,
                 floor: bounds.bottom() - 4.0,
                 seed: self.rng.next_u64(),
@@ -1487,13 +1691,13 @@ impl SolitaireApp {
     }
 
     fn show_celebration(&mut self, ctx: &egui::Context) {
+        let card_w = self.card_w_now();
         let Some(active) = self.celebration.as_mut() else { return };
         active.sim.step();
         if active.sim.finished() {
             self.celebration = None;
             return;
         }
-        let card_w = fit_card_width(self.card_w, self.board_area);
         let px = (card_w * ctx.pixels_per_point()).round() as u32;
         let textures = &mut self.textures;
         let (rage, board_area) = (self.rage.as_ref(), self.board_area);
@@ -1554,11 +1758,12 @@ impl SolitaireApp {
                 self.new_game();
             }
             let busy = self.rage.is_some() || self.trash.is_some();
-            let can_undo = self.game.can_undo() && !busy && !self.game.board.is_won();
+            let won = self.won();
+            let can_undo = self.can_undo_game() && !busy && !won;
             if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
                 self.undo();
             }
-            let can_hint = !self.game.board.is_won() && self.hint_job.is_none() && !busy;
+            let can_hint = !won && self.hint_job.is_none() && self.pyr_hint_job.is_none() && !busy;
             if ui
                 .add_enabled(can_hint, egui::Button::new("Hint"))
                 .on_hover_text("Suggest a move (H)")
@@ -1566,7 +1771,7 @@ impl SolitaireApp {
             {
                 self.request_hint();
             }
-            let can_rage = !busy && !self.game.board.is_won();
+            let can_rage = !busy && !won;
             if ui
                 .add_enabled(can_rage, egui::Button::new(egui::RichText::new("Rage quit").color(RAGE_RED)))
                 .on_hover_text("Give up, loudly")
@@ -1574,7 +1779,7 @@ impl SolitaireApp {
             {
                 self.rage_quit();
             }
-            let unlocked = self.stuck_unlocked() && !busy && !self.game.board.is_won();
+            let unlocked = self.stuck_unlocked() && !busy && !won;
             let stuck_tip = if unlocked {
                 "Ask whether this game can still be won".to_string()
             } else {
@@ -1593,12 +1798,26 @@ impl SolitaireApp {
                 self.ask_stuck();
             }
             ui.separator();
-            ui.label("Draw");
-            let mut mode = self.draw_mode;
-            ui.selectable_value(&mut mode, DrawMode::One, "1");
-            ui.selectable_value(&mut mode, DrawMode::Three, "3");
-            if mode != self.draw_mode {
-                self.set_draw_mode(mode);
+            let mut kind = self.kind;
+            egui::ComboBox::from_id_salt("game")
+                .selected_text(kind.name())
+                .width(80.0)
+                .show_ui(ui, |ui| {
+                    for k in GameKind::ALL {
+                        ui.selectable_value(&mut kind, k, k.name()).on_hover_text(k.describe());
+                    }
+                });
+            if kind != self.kind {
+                self.set_kind(kind);
+            }
+            if self.kind == GameKind::Klondike {
+                ui.label("Draw");
+                let mut mode = self.draw_mode;
+                ui.selectable_value(&mut mode, DrawMode::One, "1");
+                ui.selectable_value(&mut mode, DrawMode::Three, "3");
+                if mode != self.draw_mode {
+                    self.set_draw_mode(mode);
+                }
             }
             ui.separator();
             let mut level = self.difficulty;
@@ -1614,7 +1833,8 @@ impl SolitaireApp {
             if level != self.difficulty {
                 self.set_difficulty(level);
             }
-            if self.draw_mode != self.game.draw_mode || self.difficulty != self.game_difficulty {
+            let draw_differs = self.kind == GameKind::Klondike && self.draw_mode != self.game.draw_mode;
+            if self.kind != self.playing || draw_differs || self.difficulty != self.game_difficulty {
                 ui.weak("(next game)");
             }
             ui.separator();
@@ -1646,15 +1866,19 @@ impl SolitaireApp {
                     }
                 });
             }
+        });
+    }
 
+    /// Time, moves and score, and which deal this is, along the bottom.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.weak(format!("{} deal #{} ({})", self.playing.name(), self.seed(), self.game_difficulty.name()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let secs = self.timer.elapsed().as_secs();
-                let score = scoring::display_score(self.game.score, secs, self.game.board.is_won());
-                ui.weak(format!("Deal #{} ({})", self.game.seed, self.game_difficulty.name()));
-                ui.separator();
+                let score = scoring::display_score(self.play_points(), secs, self.won());
                 ui.label(format!("Score {score}"));
                 ui.separator();
-                ui.label(format!("Moves {}", self.game.moves));
+                ui.label(format!("Moves {}", self.moves()));
                 ui.separator();
                 ui.label(format!("Time {}", fmt_time(self.timer.elapsed())));
             });
@@ -1732,6 +1956,22 @@ impl SolitaireApp {
             if response.clicked() && response.interact_pointer_pos().is_some_and(|p| can.hit(p)) {
                 can.shake();
             }
+        } else if self.rage.is_none() && self.playing == GameKind::Pyramid {
+            let layout = self.pyr_layout();
+            if response.drag_started() {
+                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                    self.pyr_begin_drag(&layout, p);
+                }
+            }
+            if response.drag_stopped() {
+                if let (Some((spot, grab)), Some(p)) = (self.pyr_drag.take(), pointer) {
+                    self.pyr_drop(&layout, spot, grab, p);
+                }
+            } else if response.clicked() {
+                if let Some(p) = response.interact_pointer_pos() {
+                    self.pyr_click(&layout, p);
+                }
+            }
         } else if self.rage.is_none() {
             let layout = self.layout();
             if response.drag_started() {
@@ -1752,8 +1992,14 @@ impl SolitaireApp {
 
         let painter = ui.painter_at(area);
         self.paint_background(&painter, &ctx, area);
-        let px = (fit_card_width(self.card_w, self.board_area) * ctx.pixels_per_point()).round() as u32;
-        self.paint(&painter, &ctx, px, pointer);
+        let px = (self.card_w_now() * ctx.pixels_per_point()).round() as u32;
+        match self.playing {
+            GameKind::Klondike => self.paint(&painter, &ctx, px, pointer),
+            GameKind::Pyramid => {
+                let shake = self.shake();
+                self.paint_pyramid(&painter, &ctx, px, shake, pointer);
+            }
+        }
         self.paint_rage_limb(&painter);
         self.paint_hint_note(&painter, area);
         if let Some((text, _)) = &self.notice {
@@ -1935,14 +2181,26 @@ impl SolitaireApp {
     /// either change means a fresh deal.)
     fn set_draw_mode(&mut self, mode: DrawMode) {
         self.draw_mode = mode;
-        if self.game.moves == 0 && self.game.draw_mode != mode && self.rage.is_none() {
+        if self.playing == GameKind::Klondike && self.moves() == 0 && self.game.draw_mode != mode && self.rage.is_none() {
+            self.new_game();
+        }
+    }
+
+    /// The game for the next deal; straight away if nothing has been played.
+    fn set_kind(&mut self, kind: GameKind) {
+        self.kind = kind;
+        self.records_tab = match kind {
+            GameKind::Klondike => RecordMode::klondike(self.draw_mode),
+            GameKind::Pyramid => RecordMode::Pyramid,
+        };
+        if self.moves() == 0 && self.playing != kind && self.rage.is_none() {
             self.new_game();
         }
     }
 
     fn set_difficulty(&mut self, level: Difficulty) {
         self.difficulty = level;
-        if self.game.moves == 0 && self.game_difficulty != level && self.rage.is_none() {
+        if self.moves() == 0 && self.game_difficulty != level && self.rage.is_none() {
             self.new_game();
         }
     }
@@ -1963,6 +2221,8 @@ impl SolitaireApp {
             MenuCommand::RageQuit => self.rage_quit(),
             MenuCommand::AmIStuck => self.ask_stuck(),
             MenuCommand::Records => self.show_records = true,
+            MenuCommand::GameKlondike => self.set_kind(GameKind::Klondike),
+            MenuCommand::GamePyramid => self.set_kind(GameKind::Pyramid),
             MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
             MenuCommand::PreviewCelebration => {
@@ -2220,12 +2480,12 @@ impl SolitaireApp {
 
     fn win_overlay(&mut self, ctx: &egui::Context) {
         let secs = self.timer.elapsed().as_secs();
-        let score = scoring::display_score(self.game.score, secs, true);
+        let score = scoring::display_score(self.play_points(), secs, true);
         let shown = *self.win_shown.get_or_insert_with(Instant::now);
         let age = shown.elapsed().as_secs_f32();
-        let stats = self.records.get(self.game.draw_mode, self.game_difficulty);
+        let stats = self.records.get(self.record_mode(), self.game_difficulty);
         let level = self.game_difficulty.name();
-        let mode = if self.game.draw_mode == DrawMode::One { "draw 1" } else { "draw 3" };
+        let mode = self.record_mode().name();
         let ribbons: Vec<(String, String)> = self.win_records.iter().map(|r| ribbon_text(*r, level, mode)).collect();
         if age < RIBBON_DELAY + RIBBON_STAGGER * ribbons.len() as f32 + 2.0 {
             ctx.request_repaint();
@@ -2239,7 +2499,7 @@ impl SolitaireApp {
                         ui.label(format!(
                             "Time {}   Moves {}   Score {score}",
                             fmt_time(self.timer.elapsed()),
-                            self.game.moves
+                            self.moves()
                         ));
                         if !self.game_surprise {
                             ui.weak(format!(
@@ -2261,8 +2521,9 @@ impl SolitaireApp {
 
     fn records_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.records_tab, DrawMode::One, "Draw 1");
-            ui.selectable_value(&mut self.records_tab, DrawMode::Three, "Draw 3");
+            for mode in RecordMode::ALL {
+                ui.selectable_value(&mut self.records_tab, mode, mode.tab());
+            }
         });
         ui.add_space(6.0);
         egui::Grid::new("records").striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
@@ -2288,7 +2549,7 @@ impl SolitaireApp {
         ui.add_space(8.0);
         if self.confirm_reset {
             ui.horizontal(|ui| {
-                ui.colored_label(RAGE_RED, "Erase every record, for both draw modes?");
+                ui.colored_label(RAGE_RED, "Erase every record, for every game?");
                 if ui.button("Erase").clicked() {
                     self.records.reset();
                     self.save_records();
@@ -2323,12 +2584,11 @@ impl eframe::App for SolitaireApp {
             while let Some(cmd) = self.menu.as_ref().and_then(|m| m.poll()) {
                 self.run_menu_command(ctx, cmd);
             }
-            let can_undo = self.game.can_undo() && self.rage.is_none() && self.trash.is_none() && !self.game.board.is_won();
-            let draw = self.draw_mode;
-            let level = self.difficulty;
-            let can_ask = self.stuck_unlocked() && self.rage.is_none() && !self.game.board.is_won() && self.stuck_job.is_none();
+            let can_undo = self.can_undo_game() && self.rage.is_none() && self.trash.is_none() && !self.won();
+            let (game, draw, level) = (self.kind, self.draw_mode, self.difficulty);
+            let can_ask = self.stuck_unlocked() && self.rage.is_none() && !self.won() && self.stuck_job.is_none();
             if let Some(menu) = &mut self.menu {
-                menu.sync(can_undo, can_ask, draw, level);
+                menu.sync(can_undo, can_ask, game, draw, level);
             }
         }
         if !self.root_made_opaque {
@@ -2344,6 +2604,13 @@ impl eframe::App for SolitaireApp {
         if self.demo_abandon && self.board_area.is_positive() && !self.tweens.active() {
             self.demo_abandon = false;
             for _ in 0..12 {
+                if self.playing == GameKind::Pyramid {
+                    match pyramid::best_guess(&self.pyr.board) {
+                        Some(act) => self.pyr.apply(act),
+                        None => break,
+                    };
+                    continue;
+                }
                 let action = solver::heuristic_action(&self.game.board);
                 match action {
                     Some(Action::Move { from, count, to }) => {
@@ -2367,6 +2634,12 @@ impl eframe::App for SolitaireApp {
                 None => self.rage_quit(),
             }
         }
+        if self.demo_pyr_win && self.board_area.is_positive() && !self.tweens.active() {
+            self.demo_pyr_win = false;
+            if let Some(act) = pyramid::best_guess(&self.pyr.board) {
+                self.pyr_perform(&[], |g| g.apply(act));
+            }
+        }
         self.rage_step(ctx);
         self.trash_step(ctx);
         self.poll_verdicts(ctx);
@@ -2387,8 +2660,12 @@ impl eframe::App for SolitaireApp {
             self.request_hint();
         }
         self.poll_hint(ctx);
-        if self.hint.as_ref().is_some_and(|h| h.since.elapsed() > HINT_SHOW) {
+        self.poll_pyr_hint(ctx);
+        if self.hint.as_ref().is_some_and(|h| h.since.elapsed() > HINT_SHOW)
+            || self.pyr_hint.is_some_and(|(_, since)| since.elapsed() > HINT_SHOW)
+        {
             self.hint = None;
+            self.pyr_hint = None;
             self.hint_note = None;
         }
         self.auto_complete_step(ctx);
@@ -2396,10 +2673,18 @@ impl eframe::App for SolitaireApp {
         if self.tweens.active() {
             ctx.request_repaint();
         }
-        if self.game.board.is_won() && !self.celebrated && !self.tweens.active() {
+        if self.won() && !self.celebrated && !self.tweens.active() {
             self.celebrated = true;
             self.record_win();
-            let foundations = std::array::from_fn(|f| self.game.board.foundations[f].iter().map(|c| key(*c)).collect());
+            let foundations = match self.playing {
+                GameKind::Klondike => {
+                    std::array::from_fn(|f| self.game.board.foundations[f].iter().map(|c| key(*c)).collect())
+                }
+                // Pyramid's cleared cards, dealt into four streams by suit.
+                GameKind::Pyramid => std::array::from_fn(|f| {
+                    self.pyr.board.removed.iter().filter(|c| c.suit == Suit::ALL[f]).map(|c| key(*c)).collect()
+                }),
+            };
             self.start_celebration(ctx, foundations);
         }
         if self.timer.running() {
@@ -2418,12 +2703,15 @@ impl eframe::App for SolitaireApp {
         egui::Panel::top("toolbar")
             .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(6.0))
             .show(ui, |ui| self.toolbar(ui));
+        egui::Panel::bottom("status")
+            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(10, 4)))
+            .show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(FELT))
             .show(ui, |ui| self.board_ui(ui));
         let ctx = ui.ctx().clone();
         self.show_celebration(&ctx);
-        if self.game.board.is_won() && self.celebration.is_none() && self.celebrated {
+        if self.won() && self.celebration.is_none() && self.celebrated {
             self.win_overlay(&ctx);
         }
         if self.rage.as_ref().is_some_and(|r| r.launched) && self.celebration.is_none() {
