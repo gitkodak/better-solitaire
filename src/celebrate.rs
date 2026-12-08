@@ -91,7 +91,20 @@ pub enum Throw {
     Saw { y: f32, start_x: f32, dir: f32, speed: f32, rev: f32 },
     /// Each card hops off when it is hit (explicit delays give the moment).
     Shot,
+    /// A funnel moving from `start_x` in direction `dir` at `speed`: each
+    /// card it reaches whirls up around it, then is flung away.
+    Tornado { start_x: f32, dir: f32, speed: f32 },
+    /// Cards spiral in to `center`, shrinking to nothing.
+    BlackHole { center: Pos2 },
+    /// Fire spreading from `origin` at `speed`: each card chars and burns
+    /// away where it lies.
+    Burn { origin: Pos2, speed: f32 },
 }
+
+/// How long a card whirls in the tornado before it is flung out.
+const TORNADO_LIFT: f32 = 1.1;
+/// How long a card takes to burn away.
+const BURN_TIME: f32 = 0.9;
 
 /// Where the rage-quit blast comes from and what it throws.
 pub struct BlastSetup {
@@ -104,6 +117,12 @@ pub struct BlastSetup {
     pub card_size: Vec2,
     pub bounds: Rect,
     pub seed: u64,
+    /// Rounds that hit whatever card is in the way at that moment (table
+    /// or air): where and when, in the same coordinates as `cards`.
+    pub hits: Vec<(Pos2, f32)>,
+    /// Soot from a blast: cards within the radius of the centre are
+    /// blackened, the nearest most.
+    pub soot: Option<(Pos2, f32)>,
 }
 
 struct Flyer {
@@ -120,6 +139,55 @@ struct Flyer {
     done: bool,
     age: f32,
     last_stamp: Pos2,
+    /// Where it was when it launched (for whirling and spiralling).
+    origin: Pos2,
+    /// The part of the card face drawn (a chainsaw cuts cards in two).
+    uv: Rect,
+    scale: f32,
+    /// Burnt away, 0 to 1.
+    fade: f32,
+    /// Blackened by a blast, 0 to 1.
+    soot: f32,
+    /// Bullet holes, relative to the centre of the (unrotated) piece.
+    holes: Vec<Vec2>,
+}
+
+const FULL_UV: Rect = Rect { min: Pos2 { x: 0.0, y: 0.0 }, max: Pos2 { x: 1.0, y: 1.0 } };
+
+impl Flyer {
+    fn new(card: CardKey, face_up: bool, foundation: Option<usize>, pos: Pos2, launch_at: f32) -> Flyer {
+        Flyer {
+            card,
+            face_up,
+            foundation,
+            pos,
+            vel: Vec2::ZERO,
+            angle: 0.0,
+            spin: 0.0,
+            launch_at,
+            launched: false,
+            done: false,
+            age: 0.0,
+            last_stamp: pos,
+            origin: pos,
+            uv: FULL_UV,
+            scale: 1.0,
+            fade: 0.0,
+            soot: 0.0,
+            holes: Vec::new(),
+        }
+    }
+
+    fn size(&self, card: Vec2) -> Vec2 {
+        card * self.uv.size() * self.scale
+    }
+
+    /// `p` in the piece's own frame (unrotated, unscaled), if it is on it.
+    fn local(&self, p: Pos2, card: Vec2) -> Option<Vec2> {
+        let v = Rot2::from_angle(-self.angle) * (p - self.pos) / self.scale.max(0.01);
+        let half = card * self.uv.size() / 2.0;
+        (v.x.abs() <= half.x && v.y.abs() <= half.y).then_some(v)
+    }
 }
 
 struct Confetti {
@@ -138,6 +206,12 @@ const DEBRIS_COLORS: [Color32; 4] = [
     Color32::from_rgb(31, 104, 66),
     Color32::from_rgb(92, 64, 40),
     Color32::from_rgb(12, 40, 26),
+];
+
+const EMBER_COLORS: [Color32; 3] = [
+    Color32::from_rgb(255, 196, 60),
+    Color32::from_rgb(255, 120, 30),
+    Color32::from_rgb(200, 50, 20),
 ];
 
 const CONFETTI_COLORS: [Color32; 6] = [
@@ -164,6 +238,8 @@ pub struct Celebration {
     rng: SplitMix64,
     launched_per_foundation: [usize; 4],
     throw: Throw,
+    /// Pending rounds (see `BlastSetup::hits`), soonest last.
+    hits: Vec<(Pos2, f32)>,
 }
 
 impl Celebration {
@@ -173,20 +249,8 @@ impl Celebration {
         for depth in 0..13 {
             for (f, (cards, center)) in setup.foundations.iter().enumerate() {
                 if let Some(&card) = cards.len().checked_sub(depth + 1).and_then(|i| cards.get(i)) {
-                    flyers.push(Flyer {
-                        card,
-                        face_up: true,
-                        foundation: Some(f),
-                        pos: *center,
-                        vel: Vec2::ZERO,
-                        angle: 0.0,
-                        spin: 0.0,
-                        launch_at: flyers.len() as f32 * style.interval(),
-                        launched: false,
-                        done: false,
-                        age: 0.0,
-                        last_stamp: *center,
-                    });
+                    let at = flyers.len() as f32 * style.interval();
+                    flyers.push(Flyer::new(card, true, Some(f), *center, at));
                 }
             }
         }
@@ -203,6 +267,7 @@ impl Celebration {
             rng: SplitMix64::new(setup.seed),
             launched_per_foundation: [0; 4],
             throw: Throw::Radial { impact: Pos2::ZERO },
+            hits: Vec::new(),
         };
         let centers: Vec<Pos2> = setup.foundations.iter().map(|(_, p)| *p).collect();
         let mid = centers.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / centers.len() as f32;
@@ -225,7 +290,10 @@ impl Celebration {
             rng: SplitMix64::new(setup.seed),
             launched_per_foundation: [0; 4],
             throw: setup.throw,
+            hits: setup.hits.clone(),
         };
+        // Soonest last, so landing rounds pop off the end.
+        c.hits.sort_by(|a, b| b.1.total_cmp(&a.1));
         for (i, (card, face_up, pos)) in setup.cards.into_iter().enumerate() {
             let jitter = c.range(0.0, 0.04);
             let delay = match setup.throw {
@@ -237,22 +305,30 @@ impl Celebration {
                 Throw::Cat { sit, .. } => sit + c.range(0.0, 0.25),
                 Throw::Saw { start_x, dir, speed, rev, .. } => rev + ((pos.x - start_x) * dir).max(0.0) / speed,
                 Throw::Shot => c.range(0.0, 1.5),
+                Throw::Tornado { start_x, dir, speed } => (((pos.x - start_x) * dir).max(0.0) / speed - 0.05).max(0.0),
+                Throw::BlackHole { center } => 0.15 + pos.distance(center) / 1600.0,
+                Throw::Burn { origin, speed } => pos.distance(origin) / speed,
             } + jitter;
             let delay = setup.delays.as_ref().and_then(|d| d.get(i).copied()).unwrap_or(delay);
-            c.flyers.push(Flyer {
-                card,
-                face_up,
-                foundation: None,
-                pos,
-                vel: Vec2::ZERO,
-                angle: 0.0,
-                spin: 0.0,
-                launch_at: delay,
-                launched: false,
-                done: false,
-                age: 0.0,
-                last_stamp: pos,
-            });
+            let mut f = Flyer::new(card, face_up, None, pos, delay);
+            if let Some((center, radius)) = setup.soot {
+                f.soot = (1.0 - pos.distance(center) / radius).clamp(0.0, 1.0);
+            }
+            match setup.throw {
+                // A card the blade goes through comes apart in two pieces.
+                Throw::Saw { y, .. } if (y - pos.y).abs() < setup.card_size.y * 0.45 => {
+                    let cut = ((y - (pos.y - setup.card_size.y / 2.0)) / setup.card_size.y).clamp(0.05, 0.95);
+                    let mut top = Flyer::new(card, face_up, None, pos - vec2(0.0, setup.card_size.y * (1.0 - cut) / 2.0), delay);
+                    top.uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, cut));
+                    top.soot = f.soot;
+                    f.pos += vec2(0.0, setup.card_size.y * cut / 2.0);
+                    f.origin = f.pos;
+                    f.uv = Rect::from_min_max(pos2(0.0, cut), pos2(1.0, 1.0));
+                    c.flyers.push(top);
+                }
+                _ => {}
+            }
+            c.flyers.push(f);
         }
         match setup.throw {
             Throw::Radial { impact } => c.burst(impact, 90, 700.0, &DEBRIS_COLORS),
@@ -263,7 +339,10 @@ impl Celebration {
             | Throw::Wind { .. }
             | Throw::Cat { .. }
             | Throw::Saw { .. }
-            | Throw::Shot => {}
+            | Throw::Shot
+            | Throw::Tornado { .. }
+            | Throw::BlackHole { .. }
+            | Throw::Burn { .. } => {}
         }
         c
     }
@@ -367,6 +446,25 @@ impl Celebration {
                     let vx = self.sign() * self.range(250.0, 900.0);
                     (vec2(vx, -self.range(500.0, 1000.0)), self.sign() * self.range(5.0, 13.0))
                 }
+                // Moved by hand in `step`.
+                Throw::Tornado { .. } | Throw::BlackHole { .. } => (Vec2::ZERO, self.sign() * self.range(4.0, 9.0)),
+                Throw::Burn { .. } => {
+                    // A few short-lived embers drifting up.
+                    let at = self.flyers[i].pos;
+                    for _ in 0..4 {
+                        let piece = Confetti {
+                            pos: at + vec2(self.range(-30.0, 30.0), self.range(-40.0, 40.0)),
+                            vel: vec2(self.range(-60.0, 60.0), -self.range(250.0, 450.0)),
+                            angle: 0.0,
+                            spin: self.range(-6.0, 6.0),
+                            color: EMBER_COLORS[(self.rand() * 3.0) as usize % 3],
+                            size: vec2(4.0, 4.0),
+                            life: self.range(0.5, 1.0),
+                        };
+                        self.confetti.push(piece);
+                    }
+                    (Vec2::ZERO, self.range(-0.4, 0.4))
+                }
                 Throw::Cat { center, sit } => {
                     let p = self.flyers[i].pos;
                     if self.flyers[i].launch_at < sit - 0.05 {
@@ -406,6 +504,17 @@ impl Celebration {
                 self.launch(i);
             }
         }
+        // Rounds landing now go through every card in the way, on the
+        // table or in the air.
+        while self.hits.last().is_some_and(|h| h.1 <= self.elapsed) {
+            let (p, _) = self.hits.pop().expect("checked");
+            let card = self.card;
+            for f in self.flyers.iter_mut().filter(|f| !f.done) {
+                if let Some(v) = f.local(p, card) {
+                    f.holes.push(v);
+                }
+            }
+        }
 
         let (g, half, bounds, floor) = (self.style.gravity(), self.card / 2.0, self.bounds, self.floor);
         let stamp_gap = self.card.x * 0.22;
@@ -413,8 +522,51 @@ impl Celebration {
             Throw::Wind { dir, .. } if self.style == Style::Blast => Some(dir),
             _ => None,
         };
+        let (throw, elapsed, card) = (self.throw, self.elapsed, self.card);
         for f in self.flyers.iter_mut().filter(|f| f.launched && !f.done) {
             f.age += dt;
+            let phase = f.card.0 as f32 * 0.9 + f.origin.x * 0.01;
+            match throw {
+                Throw::Tornado { start_x, dir, speed } if self.style == Style::Blast && f.age < TORNADO_LIFT => {
+                    // Whirling up around the moving funnel.
+                    let k = f.age / TORNADO_LIFT;
+                    let fx = start_x + dir * speed * elapsed;
+                    let a = phase + f.age * 9.0;
+                    let r = card.x * (0.3 + 1.2 * k);
+                    f.pos = pos2(fx + a.cos() * r, f.origin.y - k * k * 650.0);
+                    f.angle += f.spin * dt;
+                    if f.age + dt >= TORNADO_LIFT {
+                        // Flung out of the top.
+                        f.vel = vec2(-a.sin() * r * 9.0 + dir * 450.0, -450.0);
+                    }
+                    continue;
+                }
+                Throw::BlackHole { center } if self.style == Style::Blast => {
+                    // Spiralling in, faster and smaller.
+                    let r0 = f.origin.distance(center);
+                    let k = (f.age / (1.0 + r0 / 900.0)).min(1.0);
+                    let a0 = (f.origin - center).angle();
+                    let r = r0 * (1.0 - k).powf(1.3);
+                    let a = a0 + f.age * (2.0 + 10.0 * k);
+                    f.pos = center + vec2(a.cos(), a.sin()) * r;
+                    f.scale = (1.0 - k).max(0.0);
+                    f.angle += f.spin * dt * (1.0 + 3.0 * k);
+                    if k >= 1.0 {
+                        f.done = true;
+                    }
+                    continue;
+                }
+                Throw::Burn { .. } if self.style == Style::Blast => {
+                    f.fade = (f.age / BURN_TIME).min(1.0);
+                    f.pos.y -= 12.0 * dt;
+                    f.angle += f.spin * dt;
+                    if f.fade >= 1.0 {
+                        f.done = true;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             if let Some(dir) = wind {
                 // Leaves: light, pushed along, swaying up and down.
                 let phase = f.card.0 as f32 * 1.7;
@@ -488,18 +640,47 @@ impl Celebration {
         // A blast's cards stay put on the table until they are hit.
         if self.style == Style::Blast {
             for f in self.flyers.iter().filter(|f| !f.launched) {
-                let rect = Rect::from_center_size(f.pos + offset, self.card);
-                painter.image(tex(f.card, f.face_up), rect, uv, Color32::WHITE);
+                self.paint_flyer(painter, offset, f, tex);
             }
         }
         for f in self.flyers.iter().filter(|f| f.launched && !f.done) {
-            let center = f.pos + offset;
-            let mut mesh = Mesh::with_texture(tex(f.card, f.face_up));
-            mesh.add_rect_with_uv(Rect::from_center_size(center, self.card), uv, Color32::WHITE);
-            if f.angle != 0.0 {
-                mesh.rotate(Rot2::from_angle(f.angle), center);
-            }
-            painter.add(Shape::mesh(mesh));
+            self.paint_flyer(painter, offset, f, tex);
+        }
+    }
+
+    /// One card (or piece of one), with whatever has happened to it.
+    fn paint_flyer(&self, painter: &egui::Painter, offset: Vec2, f: &Flyer, tex: &mut dyn FnMut(CardKey, bool) -> TextureId) {
+        if f.scale <= 0.01 {
+            return;
+        }
+        let center = f.pos + offset;
+        let rot = Rot2::from_angle(f.angle);
+        // Soot and fire darken it; burning away fades it out.
+        let dark = (f.soot * 0.75 + f.fade * 0.85).min(0.9);
+        let shade = |c: f32, to: f32| (c + (to - c) * dark) as u8;
+        let alpha = 1.0 - f.fade * f.fade;
+        let tint = Color32::from_rgba_unmultiplied(shade(255.0, 60.0), shade(255.0, 44.0), shade(255.0, 34.0), (alpha * 255.0) as u8);
+        let mut mesh = Mesh::with_texture(tex(f.card, f.face_up));
+        mesh.add_rect_with_uv(Rect::from_center_size(center, f.size(self.card)), f.uv, tint);
+        if f.angle != 0.0 {
+            mesh.rotate(rot, center);
+        }
+        painter.add(Shape::mesh(mesh));
+        // A glowing edge while it burns.
+        if f.fade > 0.05 && f.fade < 0.95 {
+            let h = f.size(self.card) / 2.0;
+            let pts: Vec<Pos2> = [vec2(-h.x, -h.y), vec2(h.x, -h.y), vec2(h.x, h.y), vec2(-h.x, h.y), vec2(-h.x, -h.y)]
+                .iter()
+                .map(|v| center + rot * *v)
+                .collect();
+            painter.add(Shape::line(pts, Stroke::new(3.0, Color32::from_rgba_unmultiplied(255, 140, 30, (alpha * 200.0) as u8))));
+        }
+        // Bullet holes, riding along with the card.
+        for v in &f.holes {
+            let p = center + rot * (*v * f.scale);
+            let r = self.card.x * 0.06 * f.scale;
+            painter.circle_filled(p, r * 1.5, Color32::from_rgba_unmultiplied(90, 80, 70, (alpha * 200.0) as u8));
+            painter.circle_filled(p, r, Color32::from_rgba_unmultiplied(10, 8, 8, (alpha * 255.0) as u8));
         }
     }
 }
@@ -573,6 +754,8 @@ mod tests {
             card_size: vec2(100.0, 140.0),
             bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
             seed: 4,
+            hits: Vec::new(),
+            soot: None,
         });
         for _ in 0..30 {
             c.last -= std::time::Duration::from_millis(16);
@@ -608,6 +791,8 @@ mod tests {
                 card_size: vec2(80.0, 112.0),
                 bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
                 seed: 2,
+                hits: Vec::new(),
+                soot: None,
             });
             let order: Vec<f32> = c.flyers.iter().map(|f| f.launch_at).collect();
             // Cards further along the sweep go later (allowing for jitter).
@@ -633,6 +818,8 @@ mod tests {
             card_size: vec2(80.0, 112.0),
             bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
             seed: 3,
+            hits: Vec::new(),
+            soot: None,
         });
         for _ in 0..12 {
             c.last -= std::time::Duration::from_millis(16);
@@ -663,6 +850,10 @@ mod tests {
             (Throw::Saw { y: 400.0, start_x: 1300.0, dir: -1.0, speed: 650.0, rev: 0.45 }, None),
             (Throw::Shot, None),
             (Throw::Radial { impact: pos2(600.0, 450.0) }, None),
+            (Throw::Tornado { start_x: -150.0, dir: 1.0, speed: 480.0 }, None),
+            (Throw::Tornado { start_x: 1350.0, dir: -1.0, speed: 480.0 }, None),
+            (Throw::BlackHole { center: pos2(600.0, 450.0) }, None),
+            (Throw::Burn { origin: pos2(300.0, 200.0), speed: 380.0 }, None),
         ];
         for (throw, delays) in throws {
             let mut c = Celebration::blast(BlastSetup {
@@ -672,6 +863,8 @@ mod tests {
                 card_size: vec2(80.0, 112.0),
                 bounds,
                 seed: 7,
+                hits: Vec::new(),
+                soot: None,
             });
             for _ in 0..(60 * 25) {
                 c.last -= std::time::Duration::from_millis(16);

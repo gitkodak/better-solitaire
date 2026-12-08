@@ -31,10 +31,22 @@ pub enum Style {
     Axe,
     /// Sprays of bullet holes stitch across the table.
     Bullets,
+    /// A twister crosses the table and whirls the cards away.
+    Tornado,
+    /// A black hole opens and swallows everything.
+    BlackHole,
+    /// A wrecking ball swings through.
+    Wreck,
+    /// Fire spreads across the table; the cards burn away.
+    Burn,
+    /// A giant foot stomps down from above.
+    Stomp,
+    /// A dog charges through, then lifts its leg on the table.
+    Dog,
 }
 
 impl Style {
-    pub const ALL: [Style; 11] = [
+    pub const ALL: [Style; 17] = [
         Style::Punch,
         Style::Sweep,
         Style::Kick,
@@ -46,6 +58,12 @@ impl Style {
         Style::Nuke,
         Style::Axe,
         Style::Bullets,
+        Style::Tornado,
+        Style::BlackHole,
+        Style::Wreck,
+        Style::Burn,
+        Style::Stomp,
+        Style::Dog,
     ];
 
     /// A word for the result box.
@@ -62,6 +80,12 @@ impl Style {
             Style::Nuke => "A little overkill.",
             Style::Axe => "An axe to grind.",
             Style::Bullets => "Rat-a-tat-tat.",
+            Style::Tornado => "Twister.",
+            Style::BlackHole => "Spaghettified.",
+            Style::Wreck => "Demolished.",
+            Style::Burn => "Burned it all down.",
+            Style::Stomp => "Stomped flat.",
+            Style::Dog => "Good boy. Sort of.",
         }
     }
 
@@ -79,6 +103,12 @@ impl Style {
             Style::Nuke => "Nuke",
             Style::Axe => "Axe",
             Style::Bullets => "Bullet Holes",
+            Style::Tornado => "Tornado",
+            Style::BlackHole => "Black Hole",
+            Style::Wreck => "Wrecking Ball",
+            Style::Burn => "Burn It Down",
+            Style::Stomp => "Giant Foot",
+            Style::Dog => "Dog",
         }
     }
 
@@ -96,6 +126,12 @@ impl Style {
             Style::Nuke => "nuke",
             Style::Axe => "axe",
             Style::Bullets => "bullets",
+            Style::Tornado => "tornado",
+            Style::BlackHole => "blackhole",
+            Style::Wreck => "wreck",
+            Style::Burn => "burn",
+            Style::Stomp => "stomp",
+            Style::Dog => "dog",
         }
     }
 
@@ -458,8 +494,16 @@ pub fn result_after(style: Style) -> f32 {
         Style::Cat => CAT_DONE,
         // Let the mushroom cloud have its moment.
         Style::Nuke => NUKE_DROP + 2.4,
+        Style::BlackHole => HOLE_END + 0.5,
+        Style::Dog => DOG_DONE,
         _ => 0.0,
     }
+}
+
+/// When the crack in the table starts to spread (the punch's at once, the
+/// foot's when it lands).
+pub fn crack_at(style: Style) -> f32 {
+    if style == Style::Stomp { STOMP_HIT } else { 0.0 }
 }
 
 const FUR: Color32 = Color32::from_rgb(232, 145, 62);
@@ -988,6 +1032,418 @@ pub fn paint_bullets(painter: &egui::Painter, card_w: f32, holes: &[(Pos2, f32)]
     }
 }
 
+// ---------------------------------------------------------------------
+// Tornado
+
+pub const TORNADO_SPEED: f32 = 480.0;
+
+/// The funnel crossing from `start_x` in direction `dir`. Returns false
+/// once it has gone.
+pub fn paint_tornado(painter: &egui::Painter, area: Rect, card_w: f32, start_x: f32, dir: f32, t: f32) -> bool {
+    let u = card_w;
+    let x = start_x + dir * TORNADO_SPEED * t;
+    if (dir > 0.0 && x - u * 4.0 > area.right()) || (dir < 0.0 && x + u * 4.0 < area.left()) {
+        return false;
+    }
+    let (bottom, top) = (area.bottom() - u * 0.2, area.top() - u * 0.6);
+    let layers = 26;
+    for i in 0..layers {
+        let f = i as f32 / (layers - 1) as f32;
+        let y = bottom + (top - bottom) * f;
+        let r = u * (0.22 + 2.3 * f * f);
+        let sway = ((t * 3.0 + f * 4.0).sin()) * u * 0.7 * f;
+        let c = pos2(x + sway, y);
+        let shade = 120 + ((i * 37) % 40) as u8;
+        painter.add(Shape::convex_polygon(ellipse(c, r, r * 0.24, 0.0), Color32::from_rgba_unmultiplied(shade, shade, shade + 6, 150), Stroke::NONE));
+        // Streaks racing round the funnel.
+        let a = t * 14.0 + i as f32 * 0.9;
+        let streak = vec![c + vec2(a.cos() * r, a.sin() * r * 0.24), c + vec2((a + 0.9).cos() * r, (a + 0.9).sin() * r * 0.24)];
+        painter.add(Shape::line(streak, Stroke::new(2.0, Color32::from_rgba_unmultiplied(70, 70, 78, 170))));
+    }
+    // Dust and bits whirling at the base.
+    for k in 0..16 {
+        let a = t * 10.0 + k as f32 * 0.7;
+        let r = u * (0.6 + 0.5 * ((k as f32 * 1.3).sin().abs()));
+        let p = pos2(x + a.cos() * r, bottom - u * 0.3 - (k as f32 * 0.17).fract() * u * 0.8 + a.sin() * r * 0.2);
+        painter.circle_filled(p, u * 0.05, Color32::from_rgb(90, 76, 60));
+    }
+    true
+}
+
+// ---------------------------------------------------------------------
+// Black hole
+
+/// It opens over HOLE_GROW, swallows, and closes from HOLE_END.
+const HOLE_GROW: f32 = 0.4;
+pub const HOLE_END: f32 = 2.1;
+
+pub fn paint_black_hole(painter: &egui::Painter, card_w: f32, center: Pos2, t: f32) {
+    let u = card_w;
+    let open = smoothstep(t / HOLE_GROW) * (1.0 - smoothstep((t - HOLE_END) / 0.35));
+    if open <= 0.0 {
+        // A last pop as it closes.
+        let since = t - HOLE_END - 0.35;
+        if (0.0..0.4).contains(&since) {
+            painter.circle_stroke(center, u * 3.0 * since / 0.4, Stroke::new(3.0, Color32::from_rgba_unmultiplied(200, 160, 255, (200.0 * (1.0 - since / 0.4)) as u8)));
+        }
+        return;
+    }
+    let r = u * 0.75 * open;
+    // Glowing accretion disk: spiral arms of light, rolling inward.
+    for arm in 0..4 {
+        for k in 0..28 {
+            let f = k as f32 / 27.0;
+            let a = arm as f32 * TAU / 4.0 + f * 5.0 - t * 4.0;
+            let d = r * (1.15 + 2.4 * f);
+            let p = center + vec2(a.cos() * d, a.sin() * d * 0.55);
+            let hot = 1.0 - f;
+            let c = Color32::from_rgba_unmultiplied(255, (120.0 + 120.0 * hot) as u8, (200.0 * (1.0 - hot)) as u8 + 40, (220.0 * (1.0 - f * 0.7) * open) as u8);
+            painter.circle_filled(p, u * (0.09 - 0.05 * f) + 1.0, c);
+        }
+    }
+    painter.add(Shape::convex_polygon(ellipse(center, r * 1.35, r * 0.75, 0.0), Color32::from_rgba_unmultiplied(255, 170, 80, (120.0 * open) as u8), Stroke::NONE));
+    painter.circle_filled(center, r, Color32::BLACK);
+    painter.circle_stroke(center, r * 1.04, Stroke::new(2.5, Color32::from_rgba_unmultiplied(255, 220, 160, (230.0 * open) as u8)));
+}
+
+// ---------------------------------------------------------------------
+// Wrecking ball
+
+/// One swing across the table.
+pub const BALL_SWING: f32 = 1.25;
+
+/// The pivot (far above the table) and the ball's centre at `t`, for a
+/// swing in direction `dir`.
+pub fn wrecking_ball(area: Rect, card_w: f32, dir: f32, t: f32) -> (Pos2, Pos2) {
+    let pivot = pos2(area.center().x, area.top() - area.height() * 1.1);
+    let len = area.height() * 1.1 + area.height() * 0.48;
+    let reach = ((area.width() * 0.5 + card_w * 3.0) / len).min(0.95).asin();
+    let k = smoothstep(t / BALL_SWING);
+    let theta = dir * (-reach + 2.0 * reach * k);
+    (pivot, pivot + vec2(theta.sin(), theta.cos()) * len)
+}
+
+pub fn ball_radius(card_w: f32) -> f32 {
+    card_w * 1.25
+}
+
+pub fn paint_wrecking_ball(painter: &egui::Painter, area: Rect, card_w: f32, dir: f32, t: f32) -> bool {
+    if t > BALL_SWING + 0.1 {
+        return false;
+    }
+    let (pivot, ball) = wrecking_ball(area, card_w, dir, t);
+    let r = ball_radius(card_w);
+    // Chain of links down to the hook.
+    let top = ball - (ball - pivot).normalized() * r;
+    let links = 40;
+    for i in 0..links {
+        let f = i as f32 / links as f32;
+        let p = pivot.lerp(top, f);
+        if !area.expand(card_w).contains(p) {
+            continue;
+        }
+        let along = (top - pivot).angle();
+        let a = if i % 2 == 0 { along } else { along + std::f32::consts::FRAC_PI_2 };
+        painter.add(Shape::closed_line(ellipse(p, card_w * 0.13, card_w * 0.06, a), Stroke::new(3.0, Color32::from_rgb(90, 90, 96))));
+    }
+    painter.circle_filled(ball, r, Color32::from_rgb(46, 48, 54));
+    painter.circle_stroke(ball, r, Stroke::new(3.0, Color32::from_rgb(20, 20, 24)));
+    painter.circle_filled(ball + vec2(-r * 0.35, -r * 0.35), r * 0.28, Color32::from_rgba_unmultiplied(200, 204, 214, 90));
+    painter.circle_stroke(top, card_w * 0.15, Stroke::new(4.0, Color32::from_rgb(70, 70, 76)));
+    // Speed lines behind it.
+    for k in 0..3 {
+        let off = (k as f32 - 1.0) * r * 0.5;
+        let a = ball + vec2(-dir * r * 1.1, off);
+        painter.line_segment([a, a + vec2(-dir * r * 1.2, 0.0)], Stroke::new(2.0, Color32::from_white_alpha(80)));
+    }
+    true
+}
+
+// ---------------------------------------------------------------------
+// Burn it down
+
+pub const FIRE_SPEED: f32 = 380.0;
+
+/// A ragged circle (for the burnt patch), as a fan.
+fn ragged(center: Pos2, r: f32, t: f32, wobble: f32) -> Vec<Pos2> {
+    (0..40)
+        .map(|i| {
+            let a = i as f32 / 40.0 * TAU;
+            let j = 1.0 + wobble * ((a * 5.0 + t * 0.5).sin() * 0.6 + (a * 11.0).cos() * 0.4);
+            center + vec2(a.cos(), a.sin()) * r * j
+        })
+        .collect()
+}
+
+/// The charred table the fire leaves behind it.
+pub fn paint_char(painter: &egui::Painter, card_w: f32, origin: Pos2, t: f32) {
+    let r = FIRE_SPEED * t;
+    if r <= 0.0 {
+        return;
+    }
+    fan(painter, origin, &ragged(origin, r, t, 0.06), Color32::from_rgba_unmultiplied(30, 20, 14, 215));
+    // Glowing embers in the ash.
+    for k in 0..30 {
+        let a = k as f32 * 2.4;
+        let d = r * ((k as f32 * 0.37).fract() * 0.9);
+        let glow = ((t * 3.0 + k as f32).sin() * 0.5 + 0.5) * 0.8;
+        painter.circle_filled(origin + vec2(a.cos(), a.sin()) * d, card_w * 0.04, Color32::from_rgba_unmultiplied(255, 110, 30, (glow * 200.0) as u8));
+    }
+}
+
+/// Flames along the spreading edge, smoke above; they die down once the
+/// fire has gone past every edge of the table.
+pub fn paint_fire(painter: &egui::Painter, area: Rect, card_w: f32, origin: Pos2, t: f32) -> bool {
+    let u = card_w;
+    let r = FIRE_SPEED * t;
+    let corners = [area.left_top(), area.right_top(), area.left_bottom(), area.right_bottom()];
+    let full = corners.iter().map(|c| c.distance(origin)).fold(0.0, f32::max) / FIRE_SPEED;
+    let life = 1.0 - smoothstep((t - full) / 1.2);
+    if life <= 0.0 {
+        return false;
+    }
+    let count = ((TAU * r) / (u * 0.45)).clamp(6.0, 220.0) as usize;
+    for i in 0..count {
+        let a = i as f32 / count as f32 * TAU;
+        let base = origin + vec2(a.cos(), a.sin()) * r;
+        if !area.expand(u * 0.5).contains(base) {
+            continue;
+        }
+        let flick = ((t * 13.0 + i as f32 * 1.7).sin() * 0.5 + 0.5) * 0.6 + 0.6;
+        let h = u * 0.75 * flick * life;
+        for (scale, color) in [(1.0, Color32::from_rgb(220, 50, 20)), (0.7, Color32::from_rgb(255, 140, 30)), (0.4, Color32::from_rgb(255, 225, 90))] {
+            let w = u * 0.2 * scale;
+            let tip = base + vec2(((t * 9.0 + i as f32).sin()) * w * 0.6, -h * scale);
+            painter.add(Shape::convex_polygon(vec![base + vec2(-w, 0.0), base + vec2(0.0, w * 0.6), base + vec2(w, 0.0), tip], color, Stroke::NONE));
+        }
+    }
+    // Smoke rising from the burnt middle.
+    for k in 0..14 {
+        let age = (t * 0.6 + k as f32 / 14.0).fract();
+        let a = k as f32 * 1.9;
+        let p = origin + vec2(a.cos(), a.sin()) * r * 0.5 + vec2(((age * 6.0 + a).sin()) * u * 0.3, -age * u * 3.0);
+        painter.circle_filled(p, u * (0.25 + 0.5 * age), Color32::from_gray(70).gamma_multiply(0.45 * (1.0 - age) * life));
+    }
+    true
+}
+
+// ---------------------------------------------------------------------
+// Giant foot
+
+/// The shadow grows, then the foot lands at STOMP_HIT, waits, and lifts.
+pub const STOMP_HIT: f32 = 0.85;
+const STOMP_HOLD: f32 = 0.35;
+const STOMP_LIFT: f32 = 0.45;
+
+const SCALES: Color32 = Color32::from_rgb(96, 146, 74);
+const SCALES_DARK: Color32 = Color32::from_rgb(52, 92, 40);
+
+/// The shadow on the table and the foot coming down on `spot`.
+pub fn paint_stomp(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, t: f32) -> bool {
+    let u = card_w;
+    if t > STOMP_HIT + STOMP_HOLD + STOMP_LIFT {
+        return false;
+    }
+    let down = if t < STOMP_HIT {
+        (t / STOMP_HIT).powi(3)
+    } else if t < STOMP_HIT + STOMP_HOLD {
+        1.0
+    } else {
+        1.0 - smoothstep((t - STOMP_HIT - STOMP_HOLD) / STOMP_LIFT)
+    };
+    // Shadow: wider and darker as it comes down.
+    let shadow = 0.3 + 0.7 * down;
+    painter.add(Shape::convex_polygon(ellipse(spot, u * 2.2 * shadow, u * 1.5 * shadow, 0.0), Color32::from_black_alpha((60.0 + 100.0 * down) as u8), Stroke::NONE));
+    // The foot, from above: it grows as it comes closer.
+    let size = 0.55 + 0.45 * down;
+    let c = spot + vec2(0.0, -(1.0 - down) * area.height() * 0.4);
+    let s = u * size;
+    let stroke = Stroke::new(2.5, SCALES_DARK);
+    // Leg going up out of view.
+    painter.add(Shape::convex_polygon(vec![c + vec2(-s * 1.2, -s * 0.6), c + vec2(s * 1.2, -s * 0.6), c + vec2(s * 1.4, -area.height()), c + vec2(-s * 1.4, -area.height())], SCALES, stroke));
+    painter.add(Shape::convex_polygon(ellipse(c, s * 1.7, s * 1.3, 0.0), SCALES, stroke));
+    // Three toes with claws, pointing down the table.
+    for k in [-1.0, 0.0, 1.0] {
+        let toe = c + vec2(k * s * 1.05, s * (1.25 - 0.15 * k * k));
+        painter.add(Shape::convex_polygon(ellipse(toe, s * 0.5, s * 0.62, k * 0.25), SCALES, stroke));
+        let tip = toe + vec2(k * s * 0.15, s * 0.6);
+        painter.add(Shape::convex_polygon(vec![tip + vec2(-s * 0.18, -s * 0.05), tip + vec2(s * 0.18, -s * 0.05), tip + vec2(k * s * 0.05, s * 0.38)], Color32::from_rgb(236, 232, 214), Stroke::new(1.5, Color32::from_rgb(120, 116, 100))));
+    }
+    // Scales.
+    for k in 0..9 {
+        let p = c + vec2(((k % 3) as f32 - 1.0) * s * 0.7, ((k / 3) as f32 - 1.0) * s * 0.55);
+        painter.add(Shape::closed_line(ellipse(p, s * 0.18, s * 0.12, 0.0), Stroke::new(1.5, SCALES_DARK)));
+    }
+    true
+}
+
+/// The dent the foot leaves.
+pub fn paint_footprint(painter: &egui::Painter, card_w: f32, spot: Pos2, t: f32) {
+    if t < STOMP_HIT {
+        return;
+    }
+    let s = card_w;
+    let dent = Color32::from_black_alpha(110);
+    painter.add(Shape::convex_polygon(ellipse(spot, s * 1.6, s * 1.2, 0.0), dent, Stroke::NONE));
+    for k in [-1.0, 0.0, 1.0] {
+        let toe = spot + vec2(k * s * 1.05, s * (1.25 - 0.15 * k * k));
+        painter.add(Shape::convex_polygon(ellipse(toe, s * 0.45, s * 0.55, k * 0.25), dent, Stroke::NONE));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Dog
+
+/// Charge across (DOG_RUN), come back and sniff, lift a leg, then trot off.
+pub const DOG_RUN: f32 = 1.1;
+const DOG_BACK: f32 = 1.6;
+const DOG_ARRIVE: f32 = 2.5;
+const DOG_LIFT: f32 = 2.9;
+const DOG_PEE: f32 = 3.1;
+const DOG_DRY: f32 = 4.3;
+const DOG_TROT: f32 = 4.6;
+pub const DOG_DONE: f32 = 5.7;
+
+const DOG_FUR: Color32 = Color32::from_rgb(186, 128, 72);
+const DOG_DARK: Color32 = Color32::from_rgb(108, 68, 36);
+const PEE: Color32 = Color32::from_rgb(242, 214, 64);
+
+/// Where the dog's nose starts its charge, and how fast it runs.
+pub fn dog_run(area: Rect, card_w: f32, dir: f32) -> (f32, f32) {
+    let start = if dir > 0.0 { area.left() - card_w * 2.5 } else { area.right() + card_w * 2.5 };
+    (start, (area.width() + card_w * 6.0) / DOG_RUN)
+}
+
+/// Where the dog stands (its body centre) and which way it faces, at `t`.
+/// `spot` is where it ends up doing its business; it charges in `dir`.
+fn dog_place(area: Rect, card_w: f32, spot: Pos2, dir: f32, t: f32) -> (Pos2, f32, bool) {
+    let u = card_w;
+    let (start, speed) = dog_run(area, u, dir);
+    if t < DOG_RUN {
+        let x = start + dir * speed * t - dir * u * 1.6;
+        return (pos2(x, area.top() + area.height() * 0.4), dir, true);
+    }
+    // Back in from the far side, facing the other way.
+    let far = if dir > 0.0 { area.right() + u * 3.0 } else { area.left() - u * 3.0 };
+    if t < DOG_ARRIVE {
+        let k = smoothstep((t - DOG_BACK) / (DOG_ARRIVE - DOG_BACK));
+        return (pos2(far + (spot.x - far) * k, spot.y), -dir, t > DOG_BACK);
+    }
+    if t < DOG_TROT {
+        return (spot, -dir, false);
+    }
+    // Trotting off the way it was facing.
+    let k = (t - DOG_TROT) / (DOG_DONE - DOG_TROT);
+    let gone = if dir > 0.0 { area.left() - u * 4.0 } else { area.right() + u * 4.0 };
+    (pos2(spot.x + (gone - spot.x) * k * k, spot.y), -dir, true)
+}
+
+/// Where the puddle goes: behind the dog, under its raised leg.
+fn puddle_spot(spot: Pos2, card_w: f32, facing: f32) -> Pos2 {
+    spot + vec2(-facing * card_w * 2.0, card_w * 1.0)
+}
+
+/// The puddle on the table, growing while the dog goes.
+pub fn paint_puddle(painter: &egui::Painter, card_w: f32, spot: Pos2, dir: f32, t: f32) {
+    let grow = smoothstep((t - DOG_PEE - 0.1) / (DOG_DRY - DOG_PEE));
+    if grow <= 0.0 {
+        return;
+    }
+    let p = puddle_spot(spot, card_w, -dir);
+    let rim = ragged(p, card_w * 0.9 * grow, 0.0, 0.12).into_iter().map(|q| p + (q - p) * vec2(1.3, 0.55)).collect::<Vec<_>>();
+    // A darker wet edge, then the puddle itself: opaque enough to read as
+    // yellow on green felt.
+    let edge: Vec<Pos2> = rim.iter().map(|q| p + (*q - p) * 1.06).collect();
+    fan(painter, p, &edge, Color32::from_rgba_unmultiplied(170, 140, 20, 200));
+    fan(painter, p, &rim, Color32::from_rgba_unmultiplied(255, 226, 60, 235));
+    painter.add(Shape::convex_polygon(ellipse(p + vec2(-card_w * 0.3, -card_w * 0.1), card_w * 0.3 * grow, card_w * 0.08 * grow, 0.0), Color32::from_rgba_unmultiplied(255, 250, 210, 120), Stroke::NONE));
+}
+
+pub fn paint_dog(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, dir: f32, t: f32) -> bool {
+    let u = card_w * 0.85;
+    if t > DOG_DONE {
+        return false;
+    }
+    let (body, facing, moving) = dog_place(area, card_w, spot, dir, t);
+    if t > DOG_RUN && t < DOG_BACK {
+        return true; // Off screen, turning round.
+    }
+    let gallop = if moving { (t * if t < DOG_RUN { 22.0 } else { 14.0 }).sin() } else { 0.0 };
+    let body = body - vec2(0.0, gallop.abs() * u * 0.12);
+    let stroke = Stroke::new(2.0, DOG_DARK);
+    let (rx, ry) = (u * 1.2, u * 0.55);
+    let lift = smoothstep((t - DOG_LIFT) / 0.2) * (1.0 - smoothstep((t - DOG_DRY) / 0.2));
+    let sniff = if (DOG_ARRIVE..DOG_LIFT).contains(&t) { ((t - DOG_ARRIVE) * 12.0).sin().abs() } else { 0.0 };
+
+    // Tail: wagging, faster when it's pleased with itself.
+    let wag = (t * if t > DOG_DRY { 26.0 } else { 16.0 }).sin() * 0.5;
+    let tail_base = body + vec2(-facing * rx * 0.9, -ry * 0.3);
+    let tail_tip = tail_base + Rot2::from_angle(-facing * (0.6 + wag)) * vec2(-facing * u * 0.9, -u * 0.3);
+    painter.line_segment([tail_base, tail_tip], Stroke::new(u * 0.16, DOG_FUR));
+
+    // Legs: front pair and back pair; the near back leg lifts.
+    let foot_y = body.y + ry + u * 0.7;
+    for (n, k) in [0.7f32, 0.45, -0.55, -0.8].into_iter().enumerate() {
+        let top = body + vec2(facing * k * rx, ry * 0.5);
+        let swing = gallop * if n % 2 == 0 { 1.0 } else { -1.0 } * u * 0.3;
+        let mut foot = pos2(top.x + swing, foot_y);
+        if n == 3 && lift > 0.0 {
+            // Up and out to the back.
+            let a = lift * 1.9;
+            foot = top + Rot2::from_angle(facing * a) * (foot - top);
+        }
+        painter.line_segment([top, foot], Stroke::new(u * 0.22, if n % 2 == 1 { DOG_DARK } else { DOG_FUR }));
+        painter.circle_filled(foot, u * 0.12, DOG_DARK);
+    }
+    painter.add(Shape::convex_polygon(ellipse(body, rx, ry, 0.0), DOG_FUR, stroke));
+    // A patch on the back.
+    painter.add(Shape::convex_polygon(ellipse(body + vec2(-facing * rx * 0.2, -ry * 0.3), rx * 0.35, ry * 0.4, 0.0), DOG_DARK, Stroke::NONE));
+
+    // Head: down while sniffing, otherwise up and happy.
+    let head = body + vec2(facing * rx * 1.05, -ry * (0.9 - 1.1 * sniff));
+    painter.circle(head, u * 0.45, DOG_FUR, stroke);
+    let snout = head + vec2(facing * u * 0.45, u * 0.12);
+    painter.add(Shape::convex_polygon(ellipse(snout, u * 0.3, u * 0.2, 0.0), DOG_FUR, stroke));
+    painter.circle_filled(snout + vec2(facing * u * 0.27, -u * 0.04), u * 0.09, Color32::BLACK);
+    painter.circle_filled(head + vec2(facing * u * 0.15, -u * 0.12), u * 0.07, Color32::BLACK);
+    // Floppy ear, flapping when running.
+    let flap = if moving { gallop * 0.5 } else { 0.0 };
+    let ear = head + vec2(-facing * u * 0.15, u * 0.05);
+    painter.add(Shape::convex_polygon(ellipse(ear + vec2(0.0, u * 0.25), u * 0.16, u * 0.32, -facing * (0.3 + flap)), DOG_DARK, Stroke::NONE));
+    if t > DOG_DRY && t < DOG_TROT + 0.6 {
+        // Tongue out.
+        painter.add(Shape::convex_polygon(ellipse(snout + vec2(facing * u * 0.05, u * 0.22), u * 0.08, u * 0.14, 0.0), Color32::from_rgb(230, 110, 130), Stroke::NONE));
+    }
+
+    // The stream, arcing down behind it.
+    if (DOG_PEE..DOG_DRY).contains(&t) {
+        let from = body + vec2(-facing * rx * 0.55, ry * 0.65);
+        let to = puddle_spot(spot, card_w, facing);
+        let mid = from.lerp(to, 0.5) + vec2(-facing * u * 0.4, -u * 0.5);
+        let curve: Vec<Pos2> = (0..=20)
+            .map(|i| {
+                let f = i as f32 / 20.0;
+                from.lerp(mid, f).lerp(mid.lerp(to, f), f)
+            })
+            .collect();
+        painter.add(Shape::line(curve.clone(), Stroke::new(u * 0.11, Color32::from_rgb(200, 160, 20))));
+        painter.add(Shape::line(curve, Stroke::new(u * 0.07, PEE)));
+        // Droplets running down it, and a splash where it lands.
+        let flow = (t * 5.0).fract();
+        for k in 0..8 {
+            let f = ((k as f32 + flow) / 8.0).min(1.0);
+            let p = from.lerp(mid, f).lerp(mid.lerp(to, f), f);
+            painter.circle_filled(p, u * 0.07, Color32::from_rgb(255, 240, 140));
+        }
+        for k in 0..5 {
+            let a = -std::f32::consts::PI * (0.15 + 0.7 * k as f32 / 4.0);
+            let hop = ((t * 9.0 + k as f32).sin() * 0.5 + 0.5) * u * 0.3;
+            painter.circle_filled(to + vec2(a.cos(), a.sin()) * hop, u * 0.04, PEE);
+        }
+    }
+    true
+}
+
 fn capsule(painter: &egui::Painter, a: Pos2, b: Pos2, width: f32, fill: Color32, edge: Color32) {
     painter.line_segment([a, b], Stroke::new(width + 3.0, edge));
     painter.circle_filled(a, (width + 3.0) / 2.0, edge);
@@ -1142,6 +1598,22 @@ mod tests {
         assert!(paint_chainsaw(&painter, area, 80.0, -100.0, 1.0, 300.0, 0.2));
         assert!(!paint_chainsaw(&painter, area, 80.0, -100.0, 1.0, 300.0, 5.0), "saw must leave");
         assert!(!paint_chainsaw(&painter, area, 80.0, 1100.0, -1.0, 300.0, 5.0), "from either side");
+        // Everything that comes on goes off again.
+        assert!(!paint_tornado(&painter, area, 80.0, -150.0, 1.0, 6.0));
+        assert!(!paint_tornado(&painter, area, 80.0, 1150.0, -1.0, 6.0));
+        assert!(!paint_wrecking_ball(&painter, area, 80.0, 1.0, BALL_SWING + 0.5));
+        assert!(!paint_fire(&painter, area, 80.0, pos2(500.0, 350.0), 8.0), "the fire dies down");
+        assert!(!paint_stomp(&painter, area, 80.0, pos2(500.0, 350.0), 3.0));
+        assert!(!paint_dog(&painter, area, 80.0, pos2(500.0, 350.0), 1.0, DOG_DONE + 0.1));
+        // The ball sweeps from beyond one edge to beyond the other, lowest
+        // in the middle.
+        let (_, a) = wrecking_ball(area, 80.0, 1.0, 0.0);
+        let (_, m) = wrecking_ball(area, 80.0, 1.0, BALL_SWING / 2.0);
+        let (_, b) = wrecking_ball(area, 80.0, 1.0, BALL_SWING);
+        assert!(a.x < area.left() && b.x > area.right(), "{a:?} {b:?}");
+        assert!(m.y > a.y && (m.x - area.center().x).abs() < 1.0);
+        assert_eq!(crack_at(Style::Stomp), STOMP_HIT);
+        assert_eq!(crack_at(Style::Punch), 0.0);
         for i in 0..60 {
             let t = i as f32 * 0.08;
             paint_nuke(&painter, area, 80.0, pos2(500.0, 350.0), t);
@@ -1150,6 +1622,15 @@ mod tests {
             paint_nuke_scorch(&painter, 80.0, pos2(500.0, 350.0), t);
             paint_saw_cut(&painter, area, 80.0, -100.0, 1.0, 300.0, t);
             paint_cat_mess(&painter, 80.0, pos2(500.0, 300.0), 1.0, t);
+            paint_tornado(&painter, area, 80.0, -150.0, 1.0, t);
+            paint_black_hole(&painter, 80.0, pos2(500.0, 350.0), t);
+            paint_wrecking_ball(&painter, area, 80.0, 1.0, t);
+            paint_char(&painter, 80.0, pos2(500.0, 350.0), t);
+            paint_fire(&painter, area, 80.0, pos2(500.0, 350.0), t);
+            paint_stomp(&painter, area, 80.0, pos2(500.0, 350.0), t);
+            paint_footprint(&painter, 80.0, pos2(500.0, 350.0), t);
+            paint_dog(&painter, area, 80.0, pos2(500.0, 350.0), 1.0, t);
+            paint_puddle(&painter, 80.0, pos2(500.0, 350.0), 1.0, t);
             paint_bullets(&painter, 80.0, &holes, Vec2::ZERO, t);
         }
     }

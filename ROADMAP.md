@@ -46,7 +46,15 @@
   drop), nuke (bomb, white flash, shockwave, mushroom cloud, scorch), axe
   (quickening blows hack a splintered hole, the last sends everything
   flying), bullet holes (three sprays stitch the felt; each card hops off
-  when hit). Marks left in the table are drawn under the flying cards; picked from a shuffle bag so none repeats back to
+  when hit), tornado (cards whirl up the moving funnel and are flung out),
+  black hole (cards spiral in, shrinking to nothing), wrecking ball (one
+  swing through), burn it down (fire spreads in a ring, cards char and
+  burn away, the table is left charred), giant foot (shadow, stomp, crack,
+  footprint), dog (charges through, sniffs, lifts its leg, leaves a puddle,
+  trots off). Marks left in the table are drawn under the flying cards;
+  bullet rounds hole any card in their way, even mid-air, and the hole
+  stays on the card; the chainsaw cuts the cards on its line in two; the
+  nuke leaves soot on the nearest cards; picked from a shuffle bag so none repeats back to
   back; Developer menu and demo states to trigger each
 - **Records** per draw mode and level (played, won, win %, streaks, best
   time, fewest moves, high score) in records.txt; gold ribbons in the win box
@@ -81,9 +89,7 @@
 
 ## Planned
 
-- **More rage quit variations** (requested): tornado, black hole, wrecking
-  ball, burn it down, giant foot stomp, dog (runs in, lifts its leg on the
-  table)
+- **More rage quit variations**: seventeen so far; room for more
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot). Pyramid is done; next candidates are
   Spider (1, 2 and 4 suits), FreeCell, TriPeaks, Yukon. Each needs its own rules, layout and

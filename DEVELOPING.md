@@ -48,7 +48,8 @@ player's settings.
 - `hint`: deal #523323127 with a hint requested at once
 - `rage`: rage quits as soon as the deal has landed (next style from the
   shuffle bag); `rage-<style>` picks one: punch, sweep, kick, flip, chop,
-  wind, cat, chainsaw, nuke, axe, bullets
+  wind, cat, chainsaw, nuke, axe, bullets, tornado, blackhole, wreck, burn,
+  stomp, dog
 - `abandon`: plays a few moves, then starts a new game (shows the
   last-game note)
 - `stuck`: "Am I stuck?" already unlocked

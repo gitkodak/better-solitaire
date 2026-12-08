@@ -570,6 +570,22 @@ fn paint_limb(rage: &Rage, area: Rect, card_w: f32, painter: &egui::Painter, shi
         }
         RageStyle::Nuke => rage_fx::paint_nuke(painter, area, card_w, impact, t),
         RageStyle::Axe => rage_fx::paint_axe(painter, card_w, impact, rage.sweep_dir, t),
+        RageStyle::Tornado => {
+            rage_fx::paint_tornado(painter, area, card_w, impact.x, rage.sweep_dir, t);
+        }
+        RageStyle::BlackHole => rage_fx::paint_black_hole(painter, card_w, impact, t),
+        RageStyle::Wreck => {
+            rage_fx::paint_wrecking_ball(painter, area, card_w, rage.sweep_dir, t);
+        }
+        RageStyle::Burn => {
+            rage_fx::paint_fire(painter, area, card_w, impact, t);
+        }
+        RageStyle::Stomp => {
+            rage_fx::paint_stomp(painter, area, card_w, impact, t);
+        }
+        RageStyle::Dog => {
+            rage_fx::paint_dog(painter, area, card_w, impact, rage.sweep_dir, t);
+        }
         RageStyle::Punch | RageStyle::Bullets => {}
     }
 }
@@ -589,6 +605,9 @@ fn paint_marks(rage: &Rage, card_w: f32, area: Rect, painter: &egui::Painter, sh
         RageStyle::Axe => rage_fx::paint_axe_hole(painter, card_w, impact, t),
         RageStyle::Bullets => rage_fx::paint_bullets(painter, card_w, &rage.holes, shift, t),
         RageStyle::Cat => rage_fx::paint_cat_mess(painter, card_w, impact, -rage.sweep_dir, t),
+        RageStyle::Burn => rage_fx::paint_char(painter, card_w, impact, t),
+        RageStyle::Stomp => rage_fx::paint_footprint(painter, card_w, impact, t),
+        RageStyle::Dog => rage_fx::paint_puddle(painter, card_w, impact, rage.sweep_dir, t),
         _ => {}
     }
 }
@@ -1531,6 +1550,20 @@ impl SolitaireApp {
                 (pos2(a.left() + a.width() * (0.35 + 0.3 * fx), a.top() + a.height() * (0.3 + 0.25 * fy)), None)
             }
             RageStyle::Bullets => (a.center(), None),
+            // The funnel starts off the side it comes from.
+            RageStyle::Tornado => {
+                let x = if sweep_dir > 0.0 { a.left() - card_w * 2.5 } else { a.right() + card_w * 2.5 };
+                (pos2(x, a.bottom()), None)
+            }
+            RageStyle::BlackHole => (a.center() + vec2((fx - 0.5) * card_w * 2.0, (fy - 0.5) * card_w), None),
+            RageStyle::Wreck => (a.center(), None),
+            RageStyle::Burn => (pos2(a.left() + a.width() * (0.2 + 0.6 * fx), a.top() + a.height() * (0.2 + 0.5 * fy)), None),
+            RageStyle::Stomp => (
+                pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.3 + 0.3 * fy)),
+                Some(Crack::new(self.rng.next_u64(), card_w * 1.6)),
+            ),
+            // Where the dog ends up doing its business.
+            RageStyle::Dog => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.5), None),
         };
         let holes =
             if style == RageStyle::Bullets { rage_fx::bullet_holes(self.rng.next_u64(), a, card_w) } else { Vec::new() };
@@ -1576,7 +1609,17 @@ impl SolitaireApp {
         // cards each wait for the arm to reach them.
         let launch_at = match rage.style {
             RageStyle::Punch => RAGE_LAUNCH,
-            RageStyle::Sweep | RageStyle::Wind | RageStyle::Cat | RageStyle::Chainsaw | RageStyle::Bullets => Duration::ZERO,
+            RageStyle::Sweep
+            | RageStyle::Wind
+            | RageStyle::Cat
+            | RageStyle::Chainsaw
+            | RageStyle::Bullets
+            | RageStyle::Tornado
+            | RageStyle::BlackHole
+            | RageStyle::Wreck
+            | RageStyle::Burn
+            | RageStyle::Dog => Duration::ZERO,
+            RageStyle::Stomp => Duration::from_secs_f32(rage_fx::STOMP_HIT),
             RageStyle::Nuke => Duration::from_secs_f32(rage_fx::NUKE_DROP),
             RageStyle::Axe => Duration::from_secs_f32(rage_fx::AXE_LAST),
             RageStyle::Kick => Duration::from_secs_f32(rage_fx::KICK_HIT),
@@ -1584,7 +1627,9 @@ impl SolitaireApp {
             RageStyle::Chop => Duration::from_secs_f32(rage_fx::CHOP_HIT + 0.1),
         };
         // The cat keeps swishing its tail; everything else settles.
-        if rage.style == RageStyle::Cat || rage.t() < 3.0 {
+        // Keep animating for as long as any style can run (the fire and the
+        // dog take a while); the cat's pile keeps steaming for good.
+        if rage.style == RageStyle::Cat || rage.t() < 8.0 {
             ctx.request_repaint();
         }
         if rage.launched || rage.t() < launch_at.as_secs_f32() {
@@ -1614,8 +1659,17 @@ impl SolitaireApp {
                 speed: rage_fx::SAW_SPEED,
                 rev: rage_fx::SAW_REV,
             },
-            RageStyle::Nuke | RageStyle::Axe => Throw::Radial { impact },
+            RageStyle::Nuke | RageStyle::Axe | RageStyle::Stomp => Throw::Radial { impact },
             RageStyle::Bullets => Throw::Shot,
+            RageStyle::Tornado => Throw::Tornado { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::TORNADO_SPEED },
+            RageStyle::BlackHole => Throw::BlackHole { center: impact },
+            // Explicit delays say when the ball reaches each card.
+            RageStyle::Wreck => Throw::Sweep { start_x: area.left(), dir: rage.sweep_dir, speed: 1.0 },
+            RageStyle::Burn => Throw::Burn { origin: impact, speed: rage_fx::FIRE_SPEED },
+            RageStyle::Dog => {
+                let (start, speed) = rage_fx::dog_run(area, card_w, rage.sweep_dir);
+                Throw::Sweep { start_x: start, dir: rage.sweep_dir, speed }
+            }
         };
         // The cat's frenzy: each swat sends off a share of the cards on its
         // side, nearest the cat first.
@@ -1659,8 +1713,34 @@ impl SolitaireApp {
                     })
                     .collect(),
             ),
+            RageStyle::Wreck => Some(
+                table
+                    .iter()
+                    .map(|(_, r)| {
+                        // The first moment the ball touches the card.
+                        let c = r.center() + origin.to_vec2();
+                        let reach = rage_fx::ball_radius(card_w) + card_w * 0.5;
+                        let steps = 120;
+                        (0..=steps)
+                            .map(|i| rage_fx::BALL_SWING * i as f32 / steps as f32)
+                            .find(|&t| rage_fx::wrecking_ball(area, card_w, rage.sweep_dir, t).1.distance(c) < reach)
+                            .unwrap_or_else(|| {
+                                (0..=steps)
+                                    .map(|i| rage_fx::BALL_SWING * i as f32 / steps as f32)
+                                    .min_by(|&a, &b| {
+                                        let d = |t| (rage_fx::wrecking_ball(area, card_w, rage.sweep_dir, t).1.x - c.x).abs();
+                                        d(a).total_cmp(&d(b))
+                                    })
+                                    .unwrap_or(0.0)
+                            })
+                    })
+                    .collect(),
+            ),
             _ => None,
         });
+        // Rounds hit whatever card is in their way, even one in the air.
+        let hits = rage.holes.iter().map(|(p, at)| (*p + origin.to_vec2(), *at)).collect();
+        let soot = (rage.style == RageStyle::Nuke).then_some((impact, card_w * 4.5));
         let sim = Celebration::blast(BlastSetup {
             cards,
             throw,
@@ -1668,6 +1748,8 @@ impl SolitaireApp {
             card_size,
             bounds,
             seed: self.rng.next_u64(),
+            hits,
+            soot,
         });
         self.celebration = Some(ActiveCelebration { sim, overlay, origin });
     }
@@ -1733,7 +1815,22 @@ impl SolitaireApp {
                 let end = rage_fx::bullets_end(self.rage.as_ref().map_or(&[][..], |r| &r.holes));
                 if t < end + 0.05 { vec2((t * 140.0).sin() * 2.5, (t * 113.0).cos() * 2.5) } else { Vec2::ZERO }
             }
-            RageStyle::Sweep | RageStyle::Flip | RageStyle::Wind => Vec2::ZERO,
+            RageStyle::Stomp => {
+                let u = t - rage_fx::STOMP_HIT;
+                if !(0.0..0.6).contains(&u) {
+                    return Vec2::ZERO;
+                }
+                let k = 1.0 - u / 0.6;
+                vec2((u * 55.0).sin() * 8.0, -(u * 45.0).cos().abs() * 26.0) * k * k
+            }
+            RageStyle::Wreck => {
+                let u = (t - rage_fx::BALL_SWING / 2.0).abs();
+                if u < 0.3 { vec2((t * 70.0).sin() * 6.0, (t * 53.0).cos() * 4.0) * (1.0 - u / 0.3) } else { Vec2::ZERO }
+            }
+            RageStyle::Tornado | RageStyle::BlackHole => {
+                if t < 3.0 { vec2((t * 41.0).sin(), (t * 37.0).cos()) * 2.0 } else { Vec2::ZERO }
+            }
+            RageStyle::Sweep | RageStyle::Flip | RageStyle::Wind | RageStyle::Burn | RageStyle::Dog => Vec2::ZERO,
         }
     }
 
@@ -1774,9 +1871,9 @@ impl SolitaireApp {
             Some(Fate::Unknown) => "The solver couldn't tell whether this game could have been won.".to_string(),
         };
         let stats = format!("Time {}   Moves {}", fmt_time(self.timer.elapsed()), self.moves());
-        // The cat's parting gift stays in view: its box sits low.
+        // The cat's and the dog's parting gifts stay in view: the box sits low.
         let (align, offset) =
-            if rage_style == RageStyle::Cat { (Align2::CENTER_BOTTOM, vec2(0.0, -60.0)) } else { (Align2::CENTER_CENTER, Vec2::ZERO) };
+            if matches!(rage_style, RageStyle::Cat | RageStyle::Dog) { (Align2::CENTER_BOTTOM, vec2(0.0, -60.0)) } else { (Align2::CENTER_CENTER, Vec2::ZERO) };
         egui::Area::new(egui::Id::unique("rage"))
             .anchor(align, offset)
             .show(ctx, |ui| {
@@ -2199,7 +2296,7 @@ impl SolitaireApp {
             return;
         }
         if let Some(rage) = &self.rage {
-            let grow = rage.t() / RAGE_CRACK_GROW.as_secs_f32();
+            let grow = (rage.t() - rage_fx::crack_at(rage.style)) / RAGE_CRACK_GROW.as_secs_f32();
             if let Some(crack) = rage.crack.as_ref().filter(|_| grow > 0.0) {
                 crack.paint(painter, rage.impact + shake, grow);
             }
