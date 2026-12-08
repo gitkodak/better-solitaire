@@ -23,10 +23,30 @@ pub enum Style {
     Wind,
     /// A cat jumps on the table and deals with the cards.
     Cat,
+    /// A chainsaw revs and cuts the table in two, sideways.
+    Chainsaw,
+    /// A cartoon bomb: flash, shockwave, mushroom cloud.
+    Nuke,
+    /// Frantic axe blows hack a hole through the table.
+    Axe,
+    /// Sprays of bullet holes stitch across the table.
+    Bullets,
 }
 
 impl Style {
-    pub const ALL: [Style; 7] = [Style::Punch, Style::Sweep, Style::Kick, Style::Flip, Style::Chop, Style::Wind, Style::Cat];
+    pub const ALL: [Style; 11] = [
+        Style::Punch,
+        Style::Sweep,
+        Style::Kick,
+        Style::Flip,
+        Style::Chop,
+        Style::Wind,
+        Style::Cat,
+        Style::Chainsaw,
+        Style::Nuke,
+        Style::Axe,
+        Style::Bullets,
+    ];
 
     /// A word for the result box.
     pub fn flavour(self) -> &'static str {
@@ -38,6 +58,27 @@ impl Style {
             Style::Chop => "Hi-yah!",
             Style::Wind => "Gone with the wind.",
             Style::Cat => "The cat has opinions, and left one on the table.",
+            Style::Chainsaw => "Brrrrrap.",
+            Style::Nuke => "A little overkill.",
+            Style::Axe => "An axe to grind.",
+            Style::Bullets => "Rat-a-tat-tat.",
+        }
+    }
+
+    /// Name for menus.
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Punch => "Punch",
+            Style::Sweep => "Sweep",
+            Style::Kick => "Kick",
+            Style::Flip => "Table Flip",
+            Style::Chop => "Karate Chop",
+            Style::Wind => "Gust of Wind",
+            Style::Cat => "Cat",
+            Style::Chainsaw => "Chainsaw",
+            Style::Nuke => "Nuke",
+            Style::Axe => "Axe",
+            Style::Bullets => "Bullet Holes",
         }
     }
 
@@ -51,6 +92,10 @@ impl Style {
             Style::Chop => "chop",
             Style::Wind => "wind",
             Style::Cat => "cat",
+            Style::Chainsaw => "chainsaw",
+            Style::Nuke => "nuke",
+            Style::Axe => "axe",
+            Style::Bullets => "bullets",
         }
     }
 
@@ -411,6 +456,8 @@ pub fn cat_swat_dir(i: usize, first: f32) -> f32 {
 pub fn result_after(style: Style) -> f32 {
     match style {
         Style::Cat => CAT_DONE,
+        // Let the mushroom cloud have its moment.
+        Style::Nuke => NUKE_DROP + 2.4,
         _ => 0.0,
     }
 }
@@ -477,6 +524,13 @@ fn paint_poop(painter: &egui::Painter, base: Pos2, u: f32, grow: f32, t: f32) {
     }
 }
 
+/// The cat's deposit at `spot` (it came from the `from` side), which stays
+/// after the cat has gone.
+pub fn paint_cat_mess(painter: &egui::Painter, card_w: f32, spot: Pos2, from: f32, t: f32) {
+    let u = card_w * 0.9;
+    paint_poop(painter, poop_spot(spot, u, -from), u, (t - CAT_POOP) / 0.45, t);
+}
+
 /// Where the cat leaves its deposit: under its rear end at `spot`.
 fn poop_spot(spot: Pos2, u: f32, facing: f32) -> Pos2 {
     spot + vec2(-facing * u * 0.95, u * 1.05)
@@ -489,9 +543,6 @@ pub fn paint_cat(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, f
     let u = card_w * 0.9;
     let facing = -from;
     let start = pos2(if from < 0.0 { area.left() - u * 3.0 } else { area.right() + u * 3.0 }, area.bottom() - u);
-    // The pile stays where it was left, under the cat and after it goes.
-    paint_poop(painter, poop_spot(spot, u, facing), u, (t - CAT_POOP) / 0.45, t);
-
     let body = if t < CAT_LAND {
         // Leap: an arc from off the table edge to the spot.
         let k = t / CAT_LAND;
@@ -590,6 +641,350 @@ pub fn paint_cat(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, f
     for side in [-1.0, 1.0] {
         let w0 = head + vec2(facing * u * 0.12 + side * u * 0.1, u * 0.18);
         painter.line_segment([w0, w0 + vec2(side * u * 0.45, -u * 0.05)], Stroke::new(1.0, Color32::from_gray(240)));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Chainsaw
+
+/// The saw revs at the edge for SAW_REV, then cuts across at SAW_SPEED.
+pub const SAW_REV: f32 = 0.45;
+pub const SAW_SPEED: f32 = 650.0;
+
+/// Where the tip of the blade is at `t`.
+pub fn saw_tip(start_x: f32, dir: f32, t: f32) -> f32 {
+    start_x + dir * SAW_SPEED * (t - SAW_REV).max(0.0)
+}
+
+/// The cut the chainsaw leaves across the table at height `y`, from the
+/// edge it came in at up to its blade (its tip starts at `start_x`, just off
+/// the table, and travels `dir`).
+pub fn paint_saw_cut(painter: &egui::Painter, area: Rect, card_w: f32, start_x: f32, dir: f32, y: f32, t: f32) {
+    let u = card_w;
+    let tip_x = saw_tip(start_x, dir, t);
+    let edge = if dir > 0.0 { area.left() } else { area.right() };
+    // The cut: a dark ragged kerf from the edge to the blade.
+    let reach = if dir > 0.0 { tip_x.min(area.right()) } else { tip_x.max(area.left()) };
+    if (reach - edge) * dir > 0.0 {
+        let n = (((reach - edge) * dir) / (u * 0.12)).ceil().max(1.0) as usize;
+        let kerf: Vec<Pos2> = (0..=n)
+            .map(|i| {
+                let x = edge + (reach - edge) * i as f32 / n as f32;
+                pos2(x, y + if i % 2 == 0 { -1.0 } else { 1.0 } * u * 0.025)
+            })
+            .collect();
+        painter.add(Shape::line(kerf.clone(), Stroke::new(u * 0.09, Color32::from_rgb(28, 20, 12))));
+        painter.add(Shape::line(kerf.iter().map(|p| *p + vec2(0.0, u * 0.06)).collect(), Stroke::new(1.5, Color32::from_rgb(196, 160, 110))));
+    }
+}
+
+/// The chainsaw itself (its cut is `paint_saw_cut`). Returns false once it
+/// has gone.
+pub fn paint_chainsaw(painter: &egui::Painter, area: Rect, card_w: f32, start_x: f32, dir: f32, y: f32, t: f32) -> bool {
+    let u = card_w;
+    let tip_x = saw_tip(start_x, dir, t);
+    // Off the far side: done.
+    let body_x = tip_x - dir * u * 2.6;
+    if (dir > 0.0 && body_x - u > area.right()) || (dir < 0.0 && body_x + u < area.left()) {
+        return false;
+    }
+    let cutting = t > SAW_REV;
+    let buzz = if cutting { vec2(((t * 97.0).sin()) * 2.0, ((t * 83.0).cos()) * 2.0) } else { vec2(0.0, ((t * 60.0).sin()) * 1.5) };
+    let at = |dx: f32, dy: f32| pos2(tip_x - dir * dx * u, y + dy * u) + buzz;
+    // Sawdust spraying back from the blade while cutting.
+    if cutting {
+        for k in 0..34 {
+            let seed = k as f32 * 12.9898;
+            let age = (t * 2.6 + (seed.sin() * 43758.547).fract().abs()).fract() * 0.5;
+            let spread = (seed * 1.7).sin();
+            let vel = vec2(-dir * (250.0 + 260.0 * (seed * 0.3).cos().abs()), -220.0 + 300.0 * spread);
+            let p = at(0.3, 0.0) + vel * age + vec2(0.0, 600.0 * age * age);
+            let shade = if k % 3 == 0 { Color32::from_rgb(214, 182, 128) } else { Color32::from_rgb(170, 128, 76) };
+            painter.circle_filled(p, u * 0.025 + 1.0, shade.gamma_multiply(1.0 - age * 1.6));
+        }
+    }
+    // Exhaust puffs out the back.
+    for k in 0..3 {
+        let age = (t * 1.8 + k as f32 / 3.0).fract();
+        let p = at(3.7 + age * 0.8, -0.2 - age * 0.5);
+        painter.circle_filled(p, u * (0.08 + age * 0.18), Color32::from_gray(160).gamma_multiply(0.55 * (1.0 - age)));
+    }
+    // Guide bar with its chain.
+    let bar = vec![at(0.0, -0.13), at(2.0, -0.17), at(2.0, 0.17), at(0.0, 0.13)];
+    painter.add(Shape::convex_polygon(bar, Color32::from_rgb(150, 156, 164), Stroke::new(2.0, Color32::from_rgb(70, 74, 80))));
+    painter.circle(at(0.0, 0.0), u * 0.13, Color32::from_rgb(150, 156, 164), Stroke::new(2.0, Color32::from_rgb(70, 74, 80)));
+    let run = (t * if cutting { 14.0 } else { 6.0 }).fract();
+    for side in [-1.0, 1.0] {
+        for k in 0..12 {
+            let f = (k as f32 + run) / 12.0;
+            let a = at(2.0 * f, side * 0.18);
+            painter.line_segment([a, a + vec2(-dir * u * 0.07, side * u * 0.05)], Stroke::new(2.5, Color32::from_rgb(40, 40, 44)));
+        }
+    }
+    // Engine body, top handle and rear handle.
+    let body = vec![at(1.9, -0.45), at(3.3, -0.45), at(3.5, -0.2), at(3.5, 0.4), at(1.9, 0.4)];
+    painter.add(Shape::convex_polygon(body, Color32::from_rgb(236, 120, 24), Stroke::new(2.0, Color32::from_rgb(120, 56, 10))));
+    painter.add(Shape::line(vec![at(2.2, -0.45), at(2.4, -0.85), at(3.2, -0.85), at(3.4, -0.45)], Stroke::new(u * 0.1, Color32::from_rgb(30, 30, 32))));
+    painter.add(Shape::line(vec![at(3.5, 0.0), at(4.1, -0.05), at(4.1, 0.35), at(3.5, 0.3)], Stroke::new(u * 0.1, Color32::from_rgb(30, 30, 32))));
+    painter.line_segment([at(2.05, -0.5), at(2.05, 0.45)], Stroke::new(u * 0.08, Color32::from_rgb(30, 30, 32)));
+    true
+}
+
+// ---------------------------------------------------------------------
+// Nuke
+
+/// The bomb lands and goes off at NUKE_DROP; the shockwave travels at
+/// NUKE_WAVE points a second.
+pub const NUKE_DROP: f32 = 0.55;
+pub const NUKE_WAVE: f32 = 1400.0;
+
+/// The scorch mark the bomb leaves, for good.
+pub fn paint_nuke_scorch(painter: &egui::Painter, card_w: f32, ground: Pos2, t: f32) {
+    let s = t - NUKE_DROP;
+    if s < 0.0 {
+        return;
+    }
+    for k in 0..5 {
+        let r = card_w * (1.6 - 0.28 * k as f32) * smoothstep(s / 0.3);
+        painter.circle_filled(ground, r, Color32::from_black_alpha(40 + 30 * k as u8));
+    }
+}
+
+/// The white flash over everything (0 to 1).
+pub fn nuke_flash(t: f32) -> f32 {
+    let u = t - NUKE_DROP;
+    if !(0.0..0.6).contains(&u) { 0.0 } else { 1.0 - smoothstep(u / 0.6) }
+}
+
+/// The bomb falling onto `ground`, then the scorch mark, the shockwave and
+/// the mushroom cloud.
+pub fn paint_nuke(painter: &egui::Painter, area: Rect, card_w: f32, ground: Pos2, t: f32) {
+    let u = card_w;
+    if t < NUKE_DROP {
+        // A cartoon bomb whistling down, fins up.
+        let k = (t / NUKE_DROP).powi(2);
+        let c = pos2(ground.x, area.top() - u * 1.5 + (ground.y - area.top() + u * 1.5) * k);
+        painter.add(Shape::convex_polygon(ellipse(c, u * 0.32, u * 0.55, 0.0), Color32::from_rgb(70, 76, 70), Stroke::new(2.0, Color32::from_rgb(30, 32, 30))));
+        for side in [-1.0, 1.0] {
+            let fin = vec![c + vec2(side * u * 0.12, -u * 0.45), c + vec2(side * u * 0.42, -u * 0.8), c + vec2(side * u * 0.1, -u * 0.75)];
+            painter.add(Shape::convex_polygon(fin, Color32::from_rgb(90, 96, 90), Stroke::new(1.5, Color32::from_rgb(30, 32, 30))));
+        }
+        painter.line_segment([c + vec2(-u * 0.3, -u * 0.05), c + vec2(u * 0.3, -u * 0.05)], Stroke::new(3.0, Color32::from_rgb(220, 190, 40)));
+        return;
+    }
+    let s = t - NUKE_DROP;
+    // Shockwave ring.
+    let ring = s * NUKE_WAVE;
+    if ring < area.width().max(area.height()) * 1.3 {
+        let fade = (1.0 - ring / (area.width() * 1.2)).clamp(0.0, 1.0);
+        painter.circle_stroke(ground, ring, Stroke::new(u * 0.18 * fade + 2.0, Color32::from_white_alpha((200.0 * fade) as u8)));
+        painter.circle_stroke(ground, ring * 0.92, Stroke::new(u * 0.08 * fade + 1.0, Color32::from_rgba_unmultiplied(255, 190, 90, (160.0 * fade) as u8)));
+    }
+    // Mushroom cloud: rises, billows, then drifts away.
+    let rise = smoothstep(s / 1.4);
+    let fade = 1.0 - smoothstep((s - 2.6) / 1.2);
+    if fade <= 0.0 {
+        return;
+    }
+    let hot = 1.0 - smoothstep((s - 0.2) / 1.2);
+    let tint = |base: [f32; 3], a: f32| {
+        let fire = [255.0, 150.0, 40.0];
+        let c: Vec<u8> = (0..3).map(|i| (base[i] + (fire[i] - base[i]) * hot) as u8).collect();
+        Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (a * fade * 255.0) as u8)
+    };
+    let height = area.height() * 0.32 * rise;
+    let top = ground - vec2(0.0, height);
+    // Skirt of dust at the base.
+    for k in 0..7 {
+        let x = (k as f32 - 3.0) * u * 0.42 * (0.5 + rise);
+        painter.circle_filled(ground + vec2(x, -u * 0.15), u * (0.35 + 0.25 * rise), tint([120.0, 104.0, 90.0], 0.85));
+    }
+    // Stem.
+    for k in 0..10 {
+        let f = k as f32 / 9.0;
+        let p = ground.lerp(top, f) + vec2(((s * 2.0 + f * 7.0).sin()) * u * 0.06, 0.0);
+        painter.circle_filled(p, u * (0.42 - 0.12 * f) * (0.4 + 0.6 * rise), tint([140.0, 120.0, 104.0], 0.92));
+    }
+    // Cap: a ring of billows around a core, rolling.
+    let cap_r = u * (0.55 + 1.05 * rise);
+    for k in 0..12 {
+        let a = k as f32 / 12.0 * TAU + s * 0.6;
+        let p = top + vec2(a.cos() * cap_r * 0.75, a.sin() * cap_r * 0.35);
+        painter.circle_filled(p, cap_r * 0.42, tint([150.0, 132.0, 116.0], 0.95));
+    }
+    painter.circle_filled(top - vec2(0.0, cap_r * 0.15), cap_r * 0.62, tint([170.0, 150.0, 132.0], 0.95));
+    painter.circle_filled(top - vec2(0.0, cap_r * 0.2), cap_r * 0.35, tint([190.0, 172.0, 154.0], 0.9));
+}
+
+// ---------------------------------------------------------------------
+// Axe
+
+/// The blows, quicker and quicker; the last one sends everything flying.
+pub const AXE_CHOPS: [f32; 6] = [0.35, 0.8, 1.15, 1.42, 1.62, 1.78];
+pub const AXE_LAST: f32 = AXE_CHOPS[AXE_CHOPS.len() - 1];
+
+/// How many blows have landed by `t`.
+fn chops_by(t: f32) -> usize {
+    AXE_CHOPS.iter().filter(|&&c| c <= t).count()
+}
+
+/// The hole hacked through the table at `hole`, widening with every blow.
+pub fn paint_axe_hole(painter: &egui::Painter, card_w: f32, hole: Pos2, t: f32) {
+    let u = card_w;
+    let n = chops_by(t);
+    // The hole: a jagged, splintered gap that widens with every blow.
+    if n > 0 {
+        let size = u * (0.18 + 0.17 * n as f32);
+        let pts = 18;
+        let rim: Vec<Pos2> = (0..pts)
+            .map(|i| {
+                let a = i as f32 / pts as f32 * TAU;
+                let jag = 0.65 + 0.35 * ((i as f32 * 7.31 + hole.x * 0.013).sin() * 0.5 + 0.5) + if i % 2 == 0 { 0.25 } else { 0.0 };
+                // Wider along the grain of the blows.
+                hole + vec2(a.cos() * size * jag * 1.35, a.sin() * size * jag * 0.8)
+            })
+            .collect();
+        // Splintered wood around the edge, then the dark hole itself (a fan
+        // from the centre, since the outline is not convex).
+        let wood: Vec<Pos2> = rim.iter().map(|p| hole + (*p - hole) * 1.18).collect();
+        fan(painter, hole, &wood, Color32::from_rgb(176, 128, 74));
+        fan(painter, hole, &rim, Color32::from_rgb(16, 12, 10));
+        for (i, p) in rim.iter().enumerate().step_by(2) {
+            let out = (*p - hole).normalized();
+            let len = u * (0.18 + 0.12 * ((i as f32 * 3.7).sin() * 0.5 + 0.5));
+            painter.line_segment([*p, *p + out * len], Stroke::new(2.5, Color32::from_rgb(196, 150, 96)));
+        }
+        // Chips flying off the latest blow.
+        let since = t - AXE_CHOPS[n - 1];
+        if since < 0.35 {
+            for k in 0..14 {
+                let a = -PI_F * (0.1 + 0.8 * ((k as f32 * 2.17).sin() * 0.5 + 0.5));
+                let p = hole + vec2(a.cos(), a.sin()) * (u * 3.5 * since) + vec2(0.0, 900.0 * since * since);
+                painter.line_segment([p, p + vec2(a.cos(), a.sin()) * u * 0.12], Stroke::new(3.0, Color32::from_rgb(200, 156, 100).gamma_multiply(1.0 - since / 0.35)));
+            }
+        }
+    }
+}
+
+/// The axe itself, swung from the `side` it comes from (-1 left, +1 right)
+/// at `hole` (see `paint_axe_hole` for the damage).
+pub fn paint_axe(painter: &egui::Painter, card_w: f32, hole: Pos2, side: f32, t: f32) {
+    let u = card_w;
+    // Gone shortly after the last blow.
+    let leave = ((t - AXE_LAST - 0.35) / 0.3).clamp(0.0, 1.0);
+    if leave >= 1.0 {
+        return;
+    }
+    // How raised the axe is (0 = blade in the hole, 1 = wound back).
+    let next = AXE_CHOPS.iter().copied().find(|&c| c > t);
+    let prev = AXE_CHOPS.iter().copied().filter(|&c| c <= t).last();
+    let raised = match (prev, next) {
+        (_, Some(c)) if t >= c - 0.09 => (c - t) / 0.09,
+        (Some(p), _) if t - p < 0.07 => 0.0,
+        (Some(p), _) => smoothstep((t - p - 0.07) / 0.14),
+        (None, _) => 1.0,
+    };
+    let enter = smoothstep(t / 0.25);
+    // Grip below and to the side, off the table; swing about it.
+    let grip = hole + vec2(side * u * 2.4, u * 2.9) + vec2(side * u * 2.5, u * 2.5) * ((1.0 - enter) + leave);
+    let down = hole - grip;
+    let swing = Rot2::from_angle(side * 1.35 * raised);
+    let head = grip + swing * down;
+    let along = (head - grip).normalized();
+    let across = vec2(-along.y, along.x) * side;
+    // Arm and hands on the handle.
+    capsule(painter, grip + vec2(side * u * 1.6, u * 1.8), grip, u * 0.55, SLEEVE, Color32::from_rgb(30, 50, 90));
+    capsule(painter, grip - along * u * 0.4, head, u * 0.2, Color32::from_rgb(150, 104, 58), Color32::from_rgb(80, 52, 26));
+    painter.circle(grip, u * 0.3, SKIN, Stroke::new(2.0, SKIN_EDGE));
+    painter.circle(grip.lerp(head, 0.35), u * 0.27, SKIN, Stroke::new(2.0, SKIN_EDGE));
+    // Steel head: a wedge with its edge pointing the way it swings.
+    let blade = vec![
+        head - along * u * 0.25 - across * u * 0.18,
+        head + along * u * 0.25 - across * u * 0.18,
+        head + along * u * 0.45 + across * u * 0.62,
+        head - along * u * 0.45 + across * u * 0.62,
+    ];
+    painter.add(Shape::convex_polygon(blade, Color32::from_rgb(170, 176, 184), Stroke::new(2.0, Color32::from_rgb(60, 64, 70))));
+    painter.line_segment([head + along * u * 0.45 + across * u * 0.62, head - along * u * 0.45 + across * u * 0.62], Stroke::new(2.5, Color32::from_rgb(236, 240, 244)));
+}
+
+const PI_F: f32 = std::f32::consts::PI;
+
+/// A filled star-shaped outline, as a fan of triangles from `center`.
+fn fan(painter: &egui::Painter, center: Pos2, rim: &[Pos2], color: Color32) {
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, color);
+    for p in rim {
+        mesh.colored_vertex(*p, color);
+    }
+    let n = rim.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+// ---------------------------------------------------------------------
+// Bullet holes
+
+/// Three sprays back and forth across the table: where each round lands and
+/// when (seconds into the style).
+pub fn bullet_holes(seed: u64, area: Rect, card_w: f32) -> Vec<(Pos2, f32)> {
+    let mut rng = SplitMix64::new(seed);
+    let mut out = Vec::new();
+    let rounds = 16;
+    let start_dir = if rng.below(2) == 0 { 1.0 } else { -1.0 };
+    for pass in 0..3 {
+        let dir = if pass % 2 == 0 { start_dir } else { -start_dir };
+        let y0 = area.top() + area.height() * (0.18 + 0.25 * pass as f32);
+        for k in 0..rounds {
+            let f = (k as f32 + 0.5) / rounds as f32;
+            let fx = if dir > 0.0 { f } else { 1.0 - f };
+            let x = area.left() + area.width() * (0.04 + 0.92 * fx) + (unit(&mut rng) - 0.5) * card_w * 0.5;
+            let y = y0 + (f * 9.0 + pass as f32).sin() * card_w * 0.6 + (unit(&mut rng) - 0.5) * card_w * 0.5;
+            out.push((pos2(x, y), 0.15 + pass as f32 * 0.62 + f * 0.5));
+        }
+    }
+    out
+}
+
+/// When the spray is over.
+pub fn bullets_end(holes: &[(Pos2, f32)]) -> f32 {
+    holes.iter().map(|h| h.1).fold(0.0, f32::max)
+}
+
+/// The holes that have landed by `t`, each with a flash and a puff of felt
+/// as it hits.
+pub fn paint_bullets(painter: &egui::Painter, card_w: f32, holes: &[(Pos2, f32)], shift: Vec2, t: f32) {
+    let u = card_w;
+    for (i, &(p, at)) in holes.iter().enumerate() {
+        let age = t - at;
+        if age < 0.0 {
+            continue;
+        }
+        let p = p + shift;
+        // Cracks, the torn ring, the hole.
+        for k in 0..5 {
+            let a = (i as f32 * 2.3 + k as f32 * 1.256).sin() * PI_F + k as f32 * 1.256;
+            let len = u * (0.12 + 0.1 * ((i * 5 + k) as f32 * 1.7).sin().abs());
+            painter.line_segment([p, p + vec2(a.cos(), a.sin()) * len], Stroke::new(1.5, Color32::from_black_alpha(170)));
+        }
+        painter.circle_filled(p, u * 0.085, Color32::from_rgb(120, 116, 108));
+        painter.circle_filled(p, u * 0.055, Color32::from_rgb(12, 10, 10));
+        if age < 0.08 {
+            // Spark.
+            for k in 0..6 {
+                let a = k as f32 / 6.0 * TAU + i as f32;
+                painter.line_segment([p, p + vec2(a.cos(), a.sin()) * u * 0.28], Stroke::new(2.5, Color32::from_rgb(255, 230, 120)));
+            }
+        }
+        if age < 0.3 {
+            for k in 0..5 {
+                let a = -PI_F * (0.2 + 0.6 * (k as f32 / 4.0));
+                let q = p + vec2(a.cos(), a.sin()) * u * 0.8 * age / 0.3;
+                painter.circle_filled(q, u * 0.04, Color32::from_rgb(40, 110, 70).gamma_multiply(1.0 - age / 0.3));
+            }
+        }
     }
 }
 
@@ -721,6 +1116,41 @@ mod tests {
         let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
         for i in 0..80 {
             paint_cat(&painter, area, 80.0, pos2(500.0, 300.0), 1.0, -1.0, i as f32 * 0.1);
+        }
+    }
+
+    #[test]
+    fn new_styles_have_sensible_timelines() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        // Bullets: inside the table, in time order per pass, all done in ~2 s.
+        let holes = bullet_holes(5, area, 80.0);
+        assert_eq!(holes.len(), 48);
+        assert!(holes.iter().all(|(p, _)| area.expand(80.0).contains(*p)));
+        assert!(bullets_end(&holes) < 2.2);
+        // The axe speeds up and the nuke's flash comes and goes.
+        assert!(AXE_CHOPS.windows(3).all(|w| w[2] - w[1] <= w[1] - w[0] + 1e-6));
+        assert_eq!(chops_by(0.0), 0);
+        assert_eq!(chops_by(AXE_LAST), AXE_CHOPS.len());
+        assert_eq!(nuke_flash(NUKE_DROP - 0.1), 0.0);
+        assert!(nuke_flash(NUKE_DROP + 0.01) > 0.9);
+        assert_eq!(nuke_flash(NUKE_DROP + 1.0), 0.0);
+        // The chainsaw waits, then travels and leaves.
+        assert_eq!(saw_tip(-100.0, 1.0, SAW_REV), -100.0);
+        assert!(saw_tip(-100.0, 1.0, SAW_REV + 1.0) > 500.0);
+        let ctx = egui::Context::default();
+        let painter = egui::Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
+        assert!(paint_chainsaw(&painter, area, 80.0, -100.0, 1.0, 300.0, 0.2));
+        assert!(!paint_chainsaw(&painter, area, 80.0, -100.0, 1.0, 300.0, 5.0), "saw must leave");
+        assert!(!paint_chainsaw(&painter, area, 80.0, 1100.0, -1.0, 300.0, 5.0), "from either side");
+        for i in 0..60 {
+            let t = i as f32 * 0.08;
+            paint_nuke(&painter, area, 80.0, pos2(500.0, 350.0), t);
+            paint_axe(&painter, 80.0, pos2(500.0, 350.0), 1.0, t);
+            paint_axe_hole(&painter, 80.0, pos2(500.0, 350.0), t);
+            paint_nuke_scorch(&painter, 80.0, pos2(500.0, 350.0), t);
+            paint_saw_cut(&painter, area, 80.0, -100.0, 1.0, 300.0, t);
+            paint_cat_mess(&painter, 80.0, pos2(500.0, 300.0), 1.0, t);
+            paint_bullets(&painter, 80.0, &holes, Vec2::ZERO, t);
         }
     }
 

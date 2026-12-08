@@ -189,12 +189,13 @@ without giving away how. (Use **Hint** if you want a move.)
 ## Rage quit
 
 Had enough? **Rage quit** gives up with style. First the table shakes harder
-and harder while everything turns red; then, in one of several ways picked
-at random (and never the same one twice in a row): a punch that cracks the
-table, an arm that sweeps it clear, a kick, a table flip, a karate chop that
-splits the table in two, a gust of wind, or a cat with opinions. Then you
-find out whether you could still have won, or whether the game was already
-lost (or never winnable at all).
+and harder while everything turns red; then, in one of many ways picked at
+random (every one comes up before any repeats, and never the same one twice
+in a row): a punch that cracks the table, an arm that sweeps it clear, a
+kick, a table flip, a karate chop that splits the table in two, a gust of
+wind, a cat with opinions, a chainsaw, a nuke, an axe, or a spray of bullet
+holes. Then you find out whether you could still have won, or whether the
+game was already lost (or never winnable at all).
 
 ## Keyboard
 

@@ -41,7 +41,12 @@
   over to its wooden underside), karate chop (table splits, halves part),
   gust of wind (cards flutter off like leaves), cat (a frenzy of
   alternating swats scatters every card, then it squats, leaves a pile with
-  stink lines on the table, and struts off; idea from the user's wife); picked from a shuffle bag so none repeats back to
+  stink lines on the table, and struts off; idea from the user's wife),
+  chainsaw (revs, then cuts across; cards above the cut fly up, below
+  drop), nuke (bomb, white flash, shockwave, mushroom cloud, scorch), axe
+  (quickening blows hack a splintered hole, the last sends everything
+  flying), bullet holes (three sprays stitch the felt; each card hops off
+  when hit). Marks left in the table are drawn under the flying cards; picked from a shuffle bag so none repeats back to
   back; Developer menu and demo states to trigger each
 - **Records** per draw mode and level (played, won, win %, streaks, best
   time, fewest moves, high score) in records.txt; gold ribbons in the win box
@@ -76,9 +81,9 @@
 
 ## Planned
 
-- **More rage quit variations**: punch, sweep, kick, table flip, karate
-  chop, gust of wind and cat are done (shuffle bag, no back-to-back
-  repeats). Room for more later
+- **More rage quit variations** (requested): tornado, black hole, wrecking
+  ball, burn it down, giant foot stomp, dog (runs in, lifts its leg on the
+  table)
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot). Pyramid is done; next candidates are
   Spider (1, 2 and 4 suits), FreeCell, TriPeaks, Yukon. Each needs its own rules, layout and

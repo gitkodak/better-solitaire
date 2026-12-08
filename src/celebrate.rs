@@ -85,6 +85,12 @@ pub enum Throw {
     /// A cat at `center`: swatted cards (given explicit early delays) fly off
     /// sideways; the rest are pushed out from under it when it sits at `sit`.
     Cat { center: Pos2, sit: f32 },
+    /// A chainsaw cutting across at height `y`: its tip starts at `start_x`,
+    /// waits `rev` seconds, then moves `dir` at `speed`. Cards go as the
+    /// blade reaches them, up if above the cut, down if below.
+    Saw { y: f32, start_x: f32, dir: f32, speed: f32, rev: f32 },
+    /// Each card hops off when it is hit (explicit delays give the moment).
+    Shot,
 }
 
 /// Where the rage-quit blast comes from and what it throws.
@@ -229,6 +235,8 @@ impl Celebration {
                 Throw::Flip { .. } | Throw::Chop { .. } => c.range(0.0, 0.12),
                 Throw::Wind { start_x, dir, speed } => ((pos.x - start_x) * dir).max(0.0) / speed + c.range(0.0, 0.3),
                 Throw::Cat { sit, .. } => sit + c.range(0.0, 0.25),
+                Throw::Saw { start_x, dir, speed, rev, .. } => rev + ((pos.x - start_x) * dir).max(0.0) / speed,
+                Throw::Shot => c.range(0.0, 1.5),
             } + jitter;
             let delay = setup.delays.as_ref().and_then(|d| d.get(i).copied()).unwrap_or(delay);
             c.flyers.push(Flyer {
@@ -249,7 +257,13 @@ impl Celebration {
         match setup.throw {
             Throw::Radial { impact } => c.burst(impact, 90, 700.0, &DEBRIS_COLORS),
             Throw::Kick { origin } => c.burst(origin, 60, 900.0, &DEBRIS_COLORS),
-            Throw::Sweep { .. } | Throw::Flip { .. } | Throw::Chop { .. } | Throw::Wind { .. } | Throw::Cat { .. } => {}
+            Throw::Sweep { .. }
+            | Throw::Flip { .. }
+            | Throw::Chop { .. }
+            | Throw::Wind { .. }
+            | Throw::Cat { .. }
+            | Throw::Saw { .. }
+            | Throw::Shot => {}
         }
         c
     }
@@ -342,6 +356,16 @@ impl Celebration {
                 }
                 Throw::Wind { dir, .. } => {
                     (vec2(dir * self.range(250.0, 550.0), -self.range(150.0, 450.0)), self.sign() * self.range(1.0, 4.0))
+                }
+                Throw::Saw { y, dir, .. } => {
+                    let above = self.flyers[i].pos.y < y;
+                    let vx = dir * self.range(150.0, 650.0);
+                    let vy = if above { -self.range(600.0, 1100.0) } else { self.range(50.0, 350.0) };
+                    (vec2(vx, vy), self.sign() * self.range(6.0, 14.0))
+                }
+                Throw::Shot => {
+                    let vx = self.sign() * self.range(250.0, 900.0);
+                    (vec2(vx, -self.range(500.0, 1000.0)), self.sign() * self.range(5.0, 13.0))
                 }
                 Throw::Cat { center, sit } => {
                     let p = self.flyers[i].pos;
@@ -635,6 +659,10 @@ mod tests {
             (Throw::Wind { start_x: -100.0, dir: 1.0, speed: 900.0 }, None),
             (Throw::Wind { start_x: 1300.0, dir: -1.0, speed: 900.0 }, None),
             (Throw::Cat { center: pos2(600.0, 450.0), sit: 2.15 }, Some(cat_delays)),
+            (Throw::Saw { y: 400.0, start_x: -100.0, dir: 1.0, speed: 650.0, rev: 0.45 }, None),
+            (Throw::Saw { y: 400.0, start_x: 1300.0, dir: -1.0, speed: 650.0, rev: 0.45 }, None),
+            (Throw::Shot, None),
+            (Throw::Radial { impact: pos2(600.0, 450.0) }, None),
         ];
         for (throw, delays) in throws {
             let mut c = Celebration::blast(BlastSetup {

@@ -4,6 +4,7 @@
 use eframe::egui::{self, RichText, text::LayoutJob, TextFormat, FontId};
 
 use crate::difficulty::Difficulty;
+use crate::rage::Style as RageStyle;
 
 pub const HELP_MD: &str = include_str!("../HELP.md");
 
@@ -45,19 +46,15 @@ pub enum MenuCommand {
     AmIStuck,
     PreviewTrash,
     Records,
-    RagePunch,
-    RageSweep,
-    RageKick,
-    RageFlip,
-    RageChop,
-    RageWind,
-    RageCat,
+    /// Developer: rage quit in this style.
+    RageAs(RageStyle),
     GameKlondike,
     GamePyramid,
 }
 
 impl MenuCommand {
-    const ALL: [MenuCommand; 29] = [
+    /// Every command without a payload (`RageAs` is named per style).
+    const ALL: [MenuCommand; 22] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -78,13 +75,6 @@ impl MenuCommand {
         MenuCommand::AmIStuck,
         MenuCommand::PreviewTrash,
         MenuCommand::Records,
-        MenuCommand::RagePunch,
-        MenuCommand::RageSweep,
-        MenuCommand::RageKick,
-        MenuCommand::RageFlip,
-        MenuCommand::RageChop,
-        MenuCommand::RageWind,
-        MenuCommand::RageCat,
         MenuCommand::GameKlondike,
         MenuCommand::GamePyramid,
     ];
@@ -101,8 +91,16 @@ impl MenuCommand {
     }
 
     /// Stable menu item id.
-    fn id(self) -> &'static str {
+    fn id(self) -> String {
+        if let MenuCommand::RageAs(style) = self {
+            return format!("rage_as_{}", style.id());
+        }
+        self.plain_id().to_owned()
+    }
+
+    fn plain_id(self) -> &'static str {
         match self {
+            MenuCommand::RageAs(_) => "rage_as",
             MenuCommand::Help => "help",
             MenuCommand::About => "about",
             MenuCommand::Settings => "settings",
@@ -123,13 +121,6 @@ impl MenuCommand {
             MenuCommand::AmIStuck => "am_i_stuck",
             MenuCommand::PreviewTrash => "preview_trash",
             MenuCommand::Records => "records",
-            MenuCommand::RagePunch => "rage_punch",
-            MenuCommand::RageSweep => "rage_sweep",
-            MenuCommand::RageKick => "rage_kick",
-            MenuCommand::RageFlip => "rage_flip",
-            MenuCommand::RageChop => "rage_chop",
-            MenuCommand::RageWind => "rage_wind",
-            MenuCommand::RageCat => "rage_cat",
             MenuCommand::GameKlondike => "game_klondike",
             MenuCommand::GamePyramid => "game_pyramid",
         }
@@ -137,7 +128,10 @@ impl MenuCommand {
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn from_id(id: &str) -> Option<MenuCommand> {
-        MenuCommand::ALL.into_iter().find(|c| c.id() == id)
+        if let Some(style) = id.strip_prefix("rage_as_") {
+            return RageStyle::from_id(style).map(MenuCommand::RageAs);
+        }
+        MenuCommand::ALL.into_iter().find(|c| c.plain_id() == id)
     }
 }
 
@@ -146,7 +140,7 @@ pub use native::NativeMenu;
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::MenuCommand;
+    use super::{MenuCommand, RageStyle};
     use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
     use crate::kind::GameKind;
@@ -268,16 +262,12 @@ mod native {
                         &item(C::PreviewCelebration, "Preview Win Celebration", None),
                         &item(C::PreviewTrash, "Preview Trash Can", None),
                         &PredefinedMenuItem::separator(),
-                        &item(C::RagePunch, "Rage Quit: Punch", None),
-                        &item(C::RageSweep, "Rage Quit: Sweep", None),
-                        &item(C::RageKick, "Rage Quit: Kick", None),
-                        &item(C::RageFlip, "Rage Quit: Table Flip", None),
-                        &item(C::RageChop, "Rage Quit: Karate Chop", None),
-                        &item(C::RageWind, "Rage Quit: Gust of Wind", None),
-                        &item(C::RageCat, "Rage Quit: Cat", None),
                     ],
                 )
                 .ok()?;
+                for style in RageStyle::ALL {
+                    developer.append(&item(C::RageAs(style), &format!("Rage Quit: {}", style.name()), None)).ok()?;
+                }
                 // Just before Window and Help, where macOS expects them.
                 menu.insert(&developer, 3).ok()?;
             }
@@ -447,9 +437,16 @@ mod tests {
 
     #[test]
     fn every_menu_command_round_trips_through_its_id() {
-        for c in MenuCommand::ALL {
-            assert_eq!(MenuCommand::from_id(c.id()), Some(c));
+        let every = MenuCommand::ALL.into_iter().chain(RageStyle::ALL.into_iter().map(MenuCommand::RageAs));
+        let mut ids = Vec::new();
+        for c in every {
+            assert_eq!(MenuCommand::from_id(&c.id()), Some(c));
+            ids.push(c.id());
         }
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "menu ids must be unique");
     }
 
     #[test]

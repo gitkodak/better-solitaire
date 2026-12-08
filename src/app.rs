@@ -383,6 +383,8 @@ struct Rage {
     seam: Vec<Pos2>,
     /// Which way the cat's first swat goes (they alternate).
     cat_first_swat: f32,
+    /// Bullet holes: where and when each round lands.
+    holes: Vec<(Pos2, f32)>,
     /// The cards have been thrown (they are no longer drawn on the table).
     launched: bool,
     /// What became of the game, worked out in the background.
@@ -563,7 +565,31 @@ fn paint_limb(rage: &Rage, area: Rect, card_w: f32, painter: &egui::Painter, shi
         RageStyle::Cat => {
             rage_fx::paint_cat(painter, area, card_w, impact, -rage.sweep_dir, rage.cat_first_swat, t);
         }
-        RageStyle::Punch => {}
+        RageStyle::Chainsaw => {
+            rage_fx::paint_chainsaw(painter, area, card_w, impact.x, rage.sweep_dir, impact.y, t);
+        }
+        RageStyle::Nuke => rage_fx::paint_nuke(painter, area, card_w, impact, t),
+        RageStyle::Axe => rage_fx::paint_axe(painter, card_w, impact, rage.sweep_dir, t),
+        RageStyle::Punch | RageStyle::Bullets => {}
+    }
+}
+
+/// What a rage quit leaves in the table itself (bullet holes, the saw cut,
+/// the axe hole, the scorch, the cat's pile): drawn on the table, under any
+/// cards flying above it.
+fn paint_marks(rage: &Rage, card_w: f32, area: Rect, painter: &egui::Painter, shift: Vec2) {
+    let t = rage.t();
+    if t < 0.0 {
+        return;
+    }
+    let (area, impact) = (area.translate(shift), rage.impact + shift);
+    match rage.style {
+        RageStyle::Chainsaw => rage_fx::paint_saw_cut(painter, area, card_w, impact.x, rage.sweep_dir, impact.y, t),
+        RageStyle::Nuke => rage_fx::paint_nuke_scorch(painter, card_w, impact, t),
+        RageStyle::Axe => rage_fx::paint_axe_hole(painter, card_w, impact, t),
+        RageStyle::Bullets => rage_fx::paint_bullets(painter, card_w, &rage.holes, shift, t),
+        RageStyle::Cat => rage_fx::paint_cat_mess(painter, card_w, impact, -rage.sweep_dir, t),
+        _ => {}
     }
 }
 
@@ -1495,7 +1521,19 @@ impl SolitaireApp {
                 (pos2(x, a.center().y), None)
             }
             RageStyle::Cat => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.42), None),
+            // The blade tip starts just off the side it comes from.
+            RageStyle::Chainsaw => {
+                let x = if sweep_dir > 0.0 { a.left() - card_w * 0.3 } else { a.right() + card_w * 0.3 };
+                (pos2(x, a.top() + a.height() * (0.3 + 0.25 * fy)), None)
+            }
+            RageStyle::Nuke => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * (0.5 + 0.15 * fy)), None),
+            RageStyle::Axe => {
+                (pos2(a.left() + a.width() * (0.35 + 0.3 * fx), a.top() + a.height() * (0.3 + 0.25 * fy)), None)
+            }
+            RageStyle::Bullets => (a.center(), None),
         };
+        let holes =
+            if style == RageStyle::Bullets { rage_fx::bullet_holes(self.rng.next_u64(), a, card_w) } else { Vec::new() };
         let seam = if style == RageStyle::Chop { rage_fx::chop_seam(self.rng.next_u64(), a, card_w) } else { Vec::new() };
         let cat_first_swat = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
 
@@ -1509,6 +1547,7 @@ impl SolitaireApp {
             crack,
             seam,
             cat_first_swat,
+            holes,
             launched: false,
             rx: Some(rx),
             fate: None,
@@ -1537,7 +1576,9 @@ impl SolitaireApp {
         // cards each wait for the arm to reach them.
         let launch_at = match rage.style {
             RageStyle::Punch => RAGE_LAUNCH,
-            RageStyle::Sweep | RageStyle::Wind | RageStyle::Cat => Duration::ZERO,
+            RageStyle::Sweep | RageStyle::Wind | RageStyle::Cat | RageStyle::Chainsaw | RageStyle::Bullets => Duration::ZERO,
+            RageStyle::Nuke => Duration::from_secs_f32(rage_fx::NUKE_DROP),
+            RageStyle::Axe => Duration::from_secs_f32(rage_fx::AXE_LAST),
             RageStyle::Kick => Duration::from_secs_f32(rage_fx::KICK_HIT),
             RageStyle::Flip => Duration::from_secs_f32(rage_fx::FLIP_START + 0.2),
             RageStyle::Chop => Duration::from_secs_f32(rage_fx::CHOP_HIT + 0.1),
@@ -1566,6 +1607,15 @@ impl SolitaireApp {
             RageStyle::Chop => Throw::Chop { seam_x: impact.x, gap: card_w * 1.2 },
             RageStyle::Wind => Throw::Wind { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::WIND_SPEED },
             RageStyle::Cat => Throw::Cat { center: impact, sit: rage_fx::CAT_SQUAT },
+            RageStyle::Chainsaw => Throw::Saw {
+                y: impact.y,
+                start_x: impact.x,
+                dir: rage.sweep_dir,
+                speed: rage_fx::SAW_SPEED,
+                rev: rage_fx::SAW_REV,
+            },
+            RageStyle::Nuke | RageStyle::Axe => Throw::Radial { impact },
+            RageStyle::Bullets => Throw::Shot,
         };
         // The cat's frenzy: each swat sends off a share of the cards on its
         // side, nearest the cat first.
@@ -1590,6 +1640,26 @@ impl SolitaireApp {
                 }
             }
             delays
+        });
+        // The nuke's shockwave reaches each card in turn; bullets knock each
+        // card off when a round first lands on it (or the nearest one).
+        let delays = delays.or_else(|| match rage.style {
+            RageStyle::Nuke => Some(table.iter().map(|(_, r)| (r.center() + origin.to_vec2()).distance(impact) / rage_fx::NUKE_WAVE).collect()),
+            RageStyle::Bullets => Some(
+                table
+                    .iter()
+                    .map(|(_, r)| {
+                        let hit = rage.holes.iter().filter(|(p, _)| r.contains(*p)).map(|h| h.1).fold(f32::INFINITY, f32::min);
+                        if hit.is_finite() {
+                            hit + 0.02
+                        } else {
+                            let near = rage.holes.iter().min_by(|a, b| a.0.distance(r.center()).total_cmp(&b.0.distance(r.center())));
+                            near.map_or(0.0, |h| h.1 + 0.05)
+                        }
+                    })
+                    .collect(),
+            ),
+            _ => None,
         });
         let sim = Celebration::blast(BlastSetup {
             cards,
@@ -1643,6 +1713,25 @@ impl SolitaireApp {
             RageStyle::Cat => {
                 let u = t - rage_fx::CAT_LAND;
                 if !(0.0..0.2).contains(&u) { Vec2::ZERO } else { vec2(0.0, (u * 50.0).sin() * 5.0 * (1.0 - u / 0.2)) }
+            }
+            RageStyle::Chainsaw => {
+                if t < rage_fx::SAW_REV { vec2(0.0, (t * 50.0).sin() * 1.5) } else if t < 4.0 { vec2((t * 97.0).sin() * 3.0, (t * 83.0).cos() * 2.5) } else { Vec2::ZERO }
+            }
+            RageStyle::Nuke => {
+                let u = t - rage_fx::NUKE_DROP;
+                if !(0.0..0.9).contains(&u) {
+                    return Vec2::ZERO;
+                }
+                let k = 1.0 - u / 0.9;
+                vec2((u * 70.0).sin(), (u * 61.0).cos()) * 24.0 * k * k
+            }
+            RageStyle::Axe => {
+                let u = rage_fx::AXE_CHOPS.iter().map(|c| t - c).filter(|u| *u >= 0.0).fold(f32::INFINITY, f32::min);
+                if u < 0.18 { vec2((u * 90.0).sin() * 3.0, (u * 60.0).cos() * 9.0) * (1.0 - u / 0.18) } else { Vec2::ZERO }
+            }
+            RageStyle::Bullets => {
+                let end = rage_fx::bullets_end(self.rage.as_ref().map_or(&[][..], |r| &r.holes));
+                if t < end + 0.05 { vec2((t * 140.0).sin() * 2.5, (t * 113.0).cos() * 2.5) } else { Vec2::ZERO }
             }
             RageStyle::Sweep | RageStyle::Flip | RageStyle::Wind => Vec2::ZERO,
         }
@@ -2046,6 +2135,9 @@ impl SolitaireApp {
                 self.paint_pyramid(&painter, &ctx, px, shake, pointer);
             }
         }
+        if let Some(rage) = &self.rage {
+            paint_marks(rage, self.card_w_now(), self.board_area, &painter, self.shake());
+        }
         self.paint_rage_limb(&painter);
         self.paint_hint_note(&painter, area);
         if let Some((text, _)) = &self.notice {
@@ -2276,23 +2368,9 @@ impl SolitaireApp {
                     self.preview_celebration(ctx);
                 }
             }
-            MenuCommand::RagePunch
-            | MenuCommand::RageSweep
-            | MenuCommand::RageKick
-            | MenuCommand::RageFlip
-            | MenuCommand::RageChop
-            | MenuCommand::RageWind
-            | MenuCommand::RageCat => {
+            MenuCommand::RageAs(style) => {
                 if self.dev {
-                    self.rage_quit_as(match cmd {
-                        MenuCommand::RagePunch => RageStyle::Punch,
-                        MenuCommand::RageSweep => RageStyle::Sweep,
-                        MenuCommand::RageKick => RageStyle::Kick,
-                        MenuCommand::RageFlip => RageStyle::Flip,
-                        MenuCommand::RageChop => RageStyle::Chop,
-                        MenuCommand::RageWind => RageStyle::Wind,
-                        _ => RageStyle::Cat,
-                    });
+                    self.rage_quit_as(style);
                 }
             }
             MenuCommand::PreviewTrash => {
@@ -2419,8 +2497,18 @@ impl SolitaireApp {
 
     /// The wind-up's red wash over the whole window, cards and all.
     fn paint_rage_tint(&self, ctx: &egui::Context) {
-        let Some(tint) = self.rage.as_ref().map(Rage::tint).filter(|&a| a > 0.0) else { return };
+        let Some(rage) = &self.rage else { return };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("rage-tint")));
+        if rage.style == RageStyle::Nuke {
+            let flash = rage_fx::nuke_flash(rage.t());
+            if flash > 0.0 {
+                painter.rect_filled(ctx.content_rect(), 0.0, Color32::from_white_alpha((flash * 250.0) as u8));
+            }
+        }
+        let tint = rage.tint();
+        if tint <= 0.0 {
+            return;
+        }
         let alpha = (tint * RAGE_TINT_MAX * 255.0).round() as u8;
         painter.rect_filled(ctx.content_rect(), 0.0, Color32::from_rgba_unmultiplied(255, 25, 15, alpha));
     }
