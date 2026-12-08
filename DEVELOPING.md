@@ -25,9 +25,15 @@ Developer tools are hidden from players. Turn them on with either:
 Dev mode adds:
 
 - a **Developer** menu on macOS with **Preview Win Celebration**,
-  **Preview Trash Can**, and **Rage Quit: Punch / Sweep / Kick**
+  **Preview Trash Can**, and a **Rage Quit** item for each style (punch,
+  sweep, kick, table flip, karate chop, gust of wind, cat)
 - a **Preview win celebration (dev)** button in Settings (and in the Options
   menu on Windows and Linux)
+
+`scripts/dev.sh` builds and starts a dev copy alongside the normal one. It
+keeps its own settings and records in a "Better Solitaire Dev" folder next
+to the real one (seeded from your real settings on first run), so dev rage
+quits never count against your records.
 
 ## Demo states
 
