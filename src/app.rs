@@ -381,8 +381,8 @@ struct Rage {
     crack: Option<Crack>,
     /// The chop's jagged split line.
     seam: Vec<Pos2>,
-    /// The cat's three swatted cards and which way each goes.
-    swats: [(CardKey, f32); 3],
+    /// Which way the cat's first swat goes (they alternate).
+    cat_first_swat: f32,
     /// The cards have been thrown (they are no longer drawn on the table).
     launched: bool,
     /// What became of the game, worked out in the background.
@@ -561,8 +561,7 @@ fn paint_limb(rage: &Rage, area: Rect, card_w: f32, painter: &egui::Painter, shi
             rage_fx::paint_wind(painter, area, card_w, impact.x, rage.sweep_dir, t);
         }
         RageStyle::Cat => {
-            let dirs = rage.swats.map(|(_, d)| d);
-            rage_fx::paint_cat(painter, area, card_w, impact, -rage.sweep_dir, dirs, t);
+            rage_fx::paint_cat(painter, area, card_w, impact, -rage.sweep_dir, rage.cat_first_swat, t);
         }
         RageStyle::Punch => {}
     }
@@ -1498,34 +1497,7 @@ impl SolitaireApp {
             RageStyle::Cat => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.42), None),
         };
         let seam = if style == RageStyle::Chop { rage_fx::chop_seam(self.rng.next_u64(), a, card_w) } else { Vec::new() };
-        // The cat swats three of the cards it can reach: column tops, or
-        // Pyramid's free cards.
-        let mut tops: Vec<(Card, f32)> = match self.playing {
-            GameKind::Klondike => {
-                let layout = self.layout();
-                (0..7)
-                    .filter_map(|col| {
-                        let c = self.game.board.tableau[col].last()?;
-                        Some((*c, layout.slot(PileId::Tableau(col)).center().x))
-                    })
-                    .collect()
-            }
-            GameKind::Pyramid => {
-                let layout = self.pyr_layout();
-                (0..pyramid::PYRAMID)
-                    .filter(|&i| self.pyr.board.is_free(i))
-                    .map(|i| (self.pyr.board.pyramid[i].expect("free"), layout.slot(pyramid_view::Place::Pyramid(i)).center().x))
-                    .collect()
-            }
-        };
-        let mut swats = [((1, Suit::Spades), 1.0); 3];
-        for slot in swats.iter_mut() {
-            if tops.is_empty() {
-                break;
-            }
-            let (c, x) = tops.remove(self.rng.below(tops.len() as u64) as usize);
-            *slot = (key(c), if x < impact.x { -1.0 } else { 1.0 });
-        }
+        let cat_first_swat = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
 
         self.record_loss();
         let rx = self.judge_game();
@@ -1536,7 +1508,7 @@ impl SolitaireApp {
             sweep_dir,
             crack,
             seam,
-            swats,
+            cat_first_swat,
             launched: false,
             rx: Some(rx),
             fate: None,
@@ -1593,20 +1565,31 @@ impl SolitaireApp {
             RageStyle::Flip => Throw::Flip { top: area.top(), bottom: area.bottom(), center_x: area.center().x },
             RageStyle::Chop => Throw::Chop { seam_x: impact.x, gap: card_w * 1.2 },
             RageStyle::Wind => Throw::Wind { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::WIND_SPEED },
-            RageStyle::Cat => Throw::Cat { center: impact, sit: rage_fx::CAT_SIT },
+            RageStyle::Cat => Throw::Cat { center: impact, sit: rage_fx::CAT_SQUAT },
         };
-        // The cat's swats go at their own moments.
+        // The cat's frenzy: each swat sends off a share of the cards on its
+        // side, nearest the cat first.
         let delays = (rage.style == RageStyle::Cat).then(|| {
-            table
-                .iter()
-                .map(|(c, _)| {
-                    rage.swats
-                        .iter()
-                        .position(|(k, _)| *k == key(*c))
-                        .map(|i| rage_fx::CAT_SWATS[i] + 0.05)
-                        .unwrap_or(rage_fx::CAT_SIT + (c.rank as f32 % 5.0) * 0.05)
-                })
-                .collect()
+            let mut delays = vec![rage_fx::CAT_SQUAT; table.len()];
+            for side in [-1.0f32, 1.0] {
+                let swats: Vec<f32> = (0..rage_fx::CAT_SWATS.len())
+                    .filter(|&i| rage_fx::cat_swat_dir(i, rage.cat_first_swat) == side)
+                    .map(|i| rage_fx::CAT_SWATS[i])
+                    .collect();
+                let mut mine: Vec<usize> = (0..table.len())
+                    .filter(|&i| (table[i].1.center().x - rage.impact.x).signum() * side >= 0.0)
+                    .filter(|&i| side > 0.0 || table[i].1.center().x != rage.impact.x)
+                    .collect();
+                mine.sort_by(|&a, &b| {
+                    let d = |i: usize| (table[i].1.center().x - rage.impact.x).abs();
+                    d(a).total_cmp(&d(b))
+                });
+                let per = mine.len().div_ceil(swats.len().max(1)).max(1);
+                for (n, &i) in mine.iter().enumerate() {
+                    delays[i] = swats[(n / per).min(swats.len() - 1)] + 0.04 + (n % per) as f32 * 0.012;
+                }
+            }
+            delays
         });
         let sim = Celebration::blast(BlastSetup {
             cards,
@@ -1702,8 +1685,11 @@ impl SolitaireApp {
             Some(Fate::Unknown) => "The solver couldn't tell whether this game could have been won.".to_string(),
         };
         let stats = format!("Time {}   Moves {}", fmt_time(self.timer.elapsed()), self.moves());
+        // The cat's parting gift stays in view: its box sits low.
+        let (align, offset) =
+            if rage_style == RageStyle::Cat { (Align2::CENTER_BOTTOM, vec2(0.0, -60.0)) } else { (Align2::CENTER_CENTER, Vec2::ZERO) };
         egui::Area::new(egui::Id::unique("rage"))
-            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .anchor(align, offset)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).inner_margin(20.0).show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -2787,7 +2773,7 @@ impl eframe::App for SolitaireApp {
         if self.won() && self.celebration.is_none() && self.celebrated {
             self.win_overlay(&ctx);
         }
-        if self.rage.as_ref().is_some_and(|r| r.launched) && self.celebration.is_none() {
+        if self.rage.as_ref().is_some_and(|r| r.launched && r.t() >= rage_fx::result_after(r.style)) && self.celebration.is_none() {
             self.rage_overlay(&ctx);
         }
         self.trash_overlay(&ctx);

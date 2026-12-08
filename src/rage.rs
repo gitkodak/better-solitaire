@@ -37,7 +37,7 @@ impl Style {
             Style::Flip => "Table flipped.",
             Style::Chop => "Hi-yah!",
             Style::Wind => "Gone with the wind.",
-            Style::Cat => "The cat has opinions.",
+            Style::Cat => "The cat has opinions, and left one on the table.",
         }
     }
 
@@ -388,13 +388,38 @@ pub fn paint_wind(painter: &egui::Painter, area: Rect, card_w: f32, start_x: f32
 // ---------------------------------------------------------------------
 // Cat
 
-/// Cat timeline (seconds): leap in, three swats, sit.
+/// Cat timeline (seconds): leap in, a frenzy of swats that scatters every
+/// card, a squat, a deposit, and a proud exit.
 pub const CAT_LAND: f32 = 0.6;
-pub const CAT_SWATS: [f32; 3] = [0.95, 1.35, 1.75];
-pub const CAT_SIT: f32 = 2.15;
+/// Swat moments; the paw alternates sides, starting with `first` (see
+/// `cat_swat_dir`).
+pub const CAT_SWATS: [f32; 8] = [0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2];
+/// Any card the swats missed slides off from here (none normally).
+pub const CAT_SQUAT: f32 = 2.6;
+pub const CAT_POOP: f32 = 3.1;
+pub const CAT_LEAVE: f32 = 3.9;
+const CAT_WALK: f32 = 1.3;
+/// The result box waits until the cat has gone.
+pub const CAT_DONE: f32 = CAT_LEAVE + CAT_WALK;
+
+/// Which way swat `i` goes, given the first one's direction.
+pub fn cat_swat_dir(i: usize, first: f32) -> f32 {
+    if i % 2 == 0 { first } else { -first }
+}
+
+/// How long after the style starts the result box may appear.
+pub fn result_after(style: Style) -> f32 {
+    match style {
+        Style::Cat => CAT_DONE,
+        _ => 0.0,
+    }
+}
 
 const FUR: Color32 = Color32::from_rgb(232, 145, 62);
 const FUR_DARK: Color32 = Color32::from_rgb(170, 92, 34);
+const POO: Color32 = Color32::from_rgb(112, 70, 36);
+const POO_DARK: Color32 = Color32::from_rgb(66, 40, 20);
+const POO_SHINE: Color32 = Color32::from_rgb(160, 112, 66);
 
 fn ellipse(center: Pos2, rx: f32, ry: f32, angle: f32) -> Vec<Pos2> {
     let rot = Rot2::from_angle(angle);
@@ -406,64 +431,143 @@ fn ellipse(center: Pos2, rx: f32, ry: f32, angle: f32) -> Vec<Pos2> {
         .collect()
 }
 
-/// The cat: leaps from the `from` side (-1 left, +1 right) to `spot`, swats
-/// three times (paw reaching toward `swat_dirs`), then sits for good.
-pub fn paint_cat(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, from: f32, swat_dirs: [f32; 3], t: f32) {
+/// A cartoon pile, three swirls high, grown to `grow` (0 to 1), with stink
+/// lines once it has settled.
+fn paint_poop(painter: &egui::Painter, base: Pos2, u: f32, grow: f32, t: f32) {
+    let g = smoothstep(grow);
+    if g <= 0.0 {
+        return;
+    }
+    let edge = Stroke::new(2.0, POO_DARK);
+    let tiers = [(0.62, 0.22, 0.0), (0.46, 0.19, 0.3), (0.30, 0.16, 0.56)];
+    for (k, (rx, ry, lift)) in tiers.iter().enumerate() {
+        // Each swirl lands on the one below as it grows.
+        let tg = ((g * 3.0) - k as f32).clamp(0.0, 1.0);
+        if tg <= 0.0 {
+            continue;
+        }
+        let c = base - vec2(0.0, u * (lift + ry * 0.6) * tg);
+        painter.add(Shape::convex_polygon(ellipse(c, u * rx * tg, u * ry * tg, 0.0), POO, edge));
+        painter.add(Shape::line(
+            vec![c + vec2(-u * rx * 0.45 * tg, -u * ry * 0.35 * tg), c + vec2(u * rx * 0.1 * tg, -u * ry * 0.55 * tg)],
+            Stroke::new(2.0, POO_SHINE),
+        ));
+    }
+    // The curl on top.
+    if g >= 1.0 {
+        let tip = base - vec2(0.0, u * 0.98);
+        painter.add(Shape::line(
+            vec![tip + vec2(-u * 0.12, u * 0.12), tip + vec2(-u * 0.02, -u * 0.02), tip + vec2(u * 0.1, -u * 0.08)],
+            Stroke::new(u * 0.12, POO),
+        ));
+        // Stink lines: three wavy wisps that rise and fade, over and over.
+        for k in 0..3 {
+            let phase = ((t * 0.7) + k as f32 / 3.0).fract();
+            let x0 = base.x + (k as f32 - 1.0) * u * 0.4;
+            let y0 = base.y - u * (1.0 + phase * 1.2);
+            let alpha = (1.0 - phase) * (phase * 4.0).min(1.0);
+            let wisp: Vec<Pos2> = (0..=8)
+                .map(|i| {
+                    let f = i as f32 / 8.0;
+                    pos2(x0 + (f * 9.0 + t * 4.0 + k as f32).sin() * u * 0.08, y0 - f * u * 0.6)
+                })
+                .collect();
+            painter.add(Shape::line(wisp, Stroke::new(3.5, Color32::from_rgba_unmultiplied(170, 200, 110, (alpha * 235.0) as u8))));
+        }
+    }
+}
+
+/// Where the cat leaves its deposit: under its rear end at `spot`.
+fn poop_spot(spot: Pos2, u: f32, facing: f32) -> Pos2 {
+    spot + vec2(-facing * u * 0.95, u * 1.05)
+}
+
+/// The cat: leaps from the `from` side (-1 left, +1 right) to `spot`,
+/// swats in a frenzy (paw alternating sides, starting toward `first_swat`),
+/// squats, leaves a pile, and walks off the far side.
+pub fn paint_cat(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, from: f32, first_swat: f32, t: f32) {
     let u = card_w * 0.9;
+    let facing = -from;
     let start = pos2(if from < 0.0 { area.left() - u * 3.0 } else { area.right() + u * 3.0 }, area.bottom() - u);
-    // Leap: an arc from off the table edge to the spot.
-    let (body, facing) = if t < CAT_LAND {
+    // The pile stays where it was left, under the cat and after it goes.
+    paint_poop(painter, poop_spot(spot, u, facing), u, (t - CAT_POOP) / 0.45, t);
+
+    let body = if t < CAT_LAND {
+        // Leap: an arc from off the table edge to the spot.
         let k = t / CAT_LAND;
-        let p = start.lerp(spot, k) - vec2(0.0, (k * std::f32::consts::PI).sin() * area.height() * 0.35);
-        (p, -from)
+        start.lerp(spot, k) - vec2(0.0, (k * std::f32::consts::PI).sin() * area.height() * 0.35)
+    } else if t >= CAT_LEAVE {
+        // Strut off the far side, nose in the air.
+        let k = ((t - CAT_LEAVE) / CAT_WALK).clamp(0.0, 1.0);
+        let goal = if facing > 0.0 { area.right() + u * 3.5 } else { area.left() - u * 3.5 };
+        let bob = ((t - CAT_LEAVE) * 14.0).sin().abs() * u * 0.08;
+        // Unhurried at first, then off.
+        pos2(spot.x + (goal - spot.x) * k * k, spot.y - bob)
     } else {
-        (spot, -from)
+        spot
     };
+    if t >= CAT_LEAVE + CAT_WALK + 0.2 {
+        return;
+    }
     // Which swat is happening, and how far the paw is out (0..1..0).
     let swat = CAT_SWATS
         .iter()
         .enumerate()
-        .find(|(_, s)| (**s - 0.12..**s + 0.18).contains(&t))
-        .map(|(i, s)| (swat_dirs[i], 1.0 - ((t - s) / 0.15).abs().min(1.0)));
-    let sitting = smoothstep((t - CAT_SIT) / 0.3);
+        .find(|(_, s)| (**s - 0.08..**s + 0.1).contains(&t))
+        .map(|(i, s)| (cat_swat_dir(i, first_swat), 1.0 - ((t - s) / 0.09).abs().min(1.0)));
+    // Squatting (rear down, tail up) from CAT_SQUAT until it gets up to go.
+    let squat = smoothstep((t - CAT_SQUAT) / 0.3) * (1.0 - smoothstep((t - CAT_LEAVE + 0.25) / 0.25));
+    // A little strain while it squats.
+    let strain = if squat > 0.5 && t < CAT_POOP + 0.45 { ((t * 40.0).sin()) * u * 0.03 } else { 0.0 };
     let landing = if (CAT_LAND..CAT_LAND + 0.2).contains(&t) { ((t - CAT_LAND) / 0.2 * std::f32::consts::PI).sin() * 0.15 } else { 0.0 };
     let stroke = Stroke::new(2.0, FUR_DARK);
+    let body = body + vec2(strain, 0.0);
 
-    // Tail: swishes once sitting.
-    let swish = (t * 3.0).sin() * 0.6 * sitting;
-    let tail_base = body + vec2(-facing * u * 1.1, -u * 0.1);
+    let (rx, ry) = (u * 1.25, u * 0.7 * (1.0 - landing));
+    let tilt = -facing * 0.32 * squat;
+    let body_c = body + vec2(0.0, ry * 0.25 * squat);
+
+    // Tail: swishes while scattering, straight up while squatting, high
+    // and proud on the way out.
+    let swish = (t * 9.0).sin() * 0.5 * (1.0 - squat);
+    let proud = if t >= CAT_LEAVE { 1.0 } else { squat };
+    let tail_base = body_c + Rot2::from_angle(tilt) * vec2(-facing * rx * 0.9, -ry * 0.2);
     let tail: Vec<Pos2> = (0..=12)
         .map(|i| {
             let f = i as f32 / 12.0;
-            tail_base + vec2(-facing * u * (0.2 + 0.9 * f), -u * (1.4 * f) + (f * 3.0 + swish).sin() * u * 0.35)
+            let lazy = vec2(-facing * u * (0.2 + 0.9 * f), -u * (1.4 * f) + (f * 3.0 + swish).sin() * u * 0.35);
+            let up = vec2(-facing * u * 0.15 * f + (f * 6.0).sin() * u * 0.05, -u * 1.9 * f);
+            tail_base + lazy * (1.0 - proud) + up * proud
         })
         .collect();
     painter.add(Shape::line(tail, Stroke::new(u * 0.28, FUR)));
 
-    // Body: long when standing, upright when sitting; squashes on landing.
-    let (rx, ry) = (u * (1.25 - 0.45 * sitting), u * (0.7 + 0.35 * sitting) * (1.0 - landing));
-    let body_c = body - vec2(0.0, ry * 0.2 * sitting);
-    painter.add(Shape::convex_polygon(ellipse(body_c, rx, ry, 0.0), FUR, stroke));
-    for k in 0..3 {
-        let sx = body_c.x + (k as f32 - 1.0) * rx * 0.45;
-        painter.line_segment([pos2(sx, body_c.y - ry * 0.9), pos2(sx - facing * u * 0.1, body_c.y - ry * 0.35)], Stroke::new(3.0, FUR_DARK));
-    }
-    // Legs (front and back) unless mid-leap.
+    // Legs (front and back) unless mid-leap; they step while walking.
     if t >= CAT_LAND {
-        for k in [-0.7, 0.7] {
-            let lx = body_c.x + k * rx;
-            painter.line_segment([pos2(lx, body_c.y + ry * 0.6), pos2(lx, body_c.y + ry * 1.05)], Stroke::new(u * 0.22, FUR));
+        let walking = t >= CAT_LEAVE;
+        for (n, k) in [-0.7f32, 0.7].into_iter().enumerate() {
+            let step = if walking { ((t - CAT_LEAVE) * 14.0 + n as f32 * 3.1).sin() * u * 0.2 } else { 0.0 };
+            let top = body_c + Rot2::from_angle(tilt) * vec2(k * rx, ry * 0.5);
+            let foot = pos2(top.x + step, body.y + ry * 1.05);
+            painter.line_segment([top, foot], Stroke::new(u * 0.22, FUR));
         }
     }
-    // Swatting paw reaching out toward a card.
+    painter.add(Shape::convex_polygon(ellipse(body_c, rx, ry, tilt), FUR, stroke));
+    for k in 0..3 {
+        let rot = Rot2::from_angle(tilt);
+        let a = body_c + rot * vec2((k as f32 - 1.0) * rx * 0.45, -ry * 0.9);
+        let b = body_c + rot * vec2((k as f32 - 1.0) * rx * 0.45 - facing * u * 0.1, -ry * 0.35);
+        painter.line_segment([a, b], Stroke::new(3.0, FUR_DARK));
+    }
+    // Swatting paw reaching out toward the cards.
     if let Some((dir, reach)) = swat {
         let shoulder = body_c + vec2(dir * rx * 0.6, -ry * 0.2);
-        let paw = shoulder + vec2(dir * u * (0.4 + 1.3 * reach), -u * 0.3 * reach);
+        let paw = shoulder + vec2(dir * u * (0.4 + 1.6 * reach), -u * 0.3 * reach);
         painter.line_segment([shoulder, paw], Stroke::new(u * 0.24, FUR));
         painter.circle(paw, u * 0.16, FUR, stroke);
     }
-    // Head with ears, eyes, nose.
-    let head = body_c + vec2(facing * rx * 0.85, -ry * (0.9 + 0.4 * sitting));
+    // Head with ears, eyes (squeezed shut while squatting), nose.
+    let head = body_c + Rot2::from_angle(tilt) * vec2(facing * rx * 0.85, -ry * 0.9) - vec2(0.0, u * 0.15 * squat);
     for side in [-1.0, 1.0] {
         let ear = vec![head + vec2(side * u * 0.42, -u * 0.25), head + vec2(side * u * 0.12, -u * 0.45), head + vec2(side * u * 0.38, -u * 0.8)];
         painter.add(Shape::convex_polygon(ear, FUR, stroke));
@@ -471,8 +575,16 @@ pub fn paint_cat(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, f
     painter.circle(head, u * 0.5, FUR, stroke);
     for side in [-1.0, 1.0] {
         let eye = head + vec2(facing * u * 0.12 + side * u * 0.18, -u * 0.05);
-        painter.circle_filled(eye, u * 0.07, Color32::from_rgb(40, 90, 40));
-        painter.circle_filled(eye, u * 0.03, Color32::BLACK);
+        if squat > 0.5 && t < CAT_LEAVE {
+            // Concentrating.
+            painter.add(Shape::line(
+                vec![eye + vec2(-u * 0.08, -u * 0.03), eye + vec2(0.0, u * 0.02), eye + vec2(u * 0.08, -u * 0.03)],
+                Stroke::new(2.5, Color32::from_rgb(60, 40, 20)),
+            ));
+        } else {
+            painter.circle_filled(eye, u * 0.07, Color32::from_rgb(40, 90, 40));
+            painter.circle_filled(eye, u * 0.03, Color32::BLACK);
+        }
     }
     painter.circle_filled(head + vec2(facing * u * 0.12, u * 0.14), u * 0.05, Color32::from_rgb(220, 110, 120));
     for side in [-1.0, 1.0] {
@@ -592,6 +704,24 @@ mod tests {
         assert!(!paint_sweep(&painter, area, 80.0, 1080.0, -1.0, 300.0, 2.0), "and from the other side");
         assert!(paint_kick(&painter, area, 80.0, 500.0, KICK_HIT));
         assert!(!paint_kick(&painter, area, 80.0, 500.0, 1.0), "boot must pull back");
+    }
+
+    #[test]
+    fn cat_scatters_then_squats_then_leaves() {
+        assert!(CAT_SWATS.windows(2).all(|w| w[0] < w[1]));
+        assert!(CAT_LAND < CAT_SWATS[0] && *CAT_SWATS.last().unwrap() < CAT_SQUAT);
+        assert!(CAT_SQUAT < CAT_POOP && CAT_POOP < CAT_LEAVE && CAT_LEAVE < CAT_DONE);
+        assert_eq!(cat_swat_dir(0, 1.0), 1.0);
+        assert_eq!(cat_swat_dir(1, 1.0), -1.0, "the paw alternates");
+        assert_eq!(result_after(Style::Cat), CAT_DONE);
+        assert_eq!(result_after(Style::Punch), 0.0);
+        // Painting any moment, before and after it leaves, is fine.
+        let ctx = egui::Context::default();
+        let painter = egui::Painter::new(ctx, egui::LayerId::background(), Rect::EVERYTHING);
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        for i in 0..80 {
+            paint_cat(&painter, area, 80.0, pos2(500.0, 300.0), 1.0, -1.0, i as f32 * 0.1);
+        }
     }
 
     #[test]

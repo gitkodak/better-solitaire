@@ -39,8 +39,9 @@
 - **Rage quit styles**: punch (crack, blast), arm sweep (cards go as the arm
   reaches them), kick (table jumps, cards fly up), table flip (felt turns
   over to its wooden underside), karate chop (table splits, halves part),
-  gust of wind (cards flutter off like leaves), cat (swats three cards, sits,
-  the rest slide off); picked from a shuffle bag so none repeats back to
+  gust of wind (cards flutter off like leaves), cat (a frenzy of
+  alternating swats scatters every card, then it squats, leaves a pile with
+  stink lines on the table, and struts off; idea from the user's wife); picked from a shuffle bag so none repeats back to
   back; Developer menu and demo states to trigger each
 - **Records** per draw mode and level (played, won, win %, streaks, best
   time, fewest moves, high score) in records.txt; gold ribbons in the win box
