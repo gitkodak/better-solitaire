@@ -9,6 +9,7 @@ mod difficulty;
 mod game;
 mod help;
 mod picture;
+mod pyramid;
 mod rage;
 mod records;
 mod render;

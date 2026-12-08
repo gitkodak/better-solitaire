@@ -858,27 +858,35 @@ pub enum Fate {
 /// finds the fatal move with a handful of solves. `dealt_winnable` skips
 /// proving the deal when it is already known (banked deals).
 pub fn fate(line: &[Board], mode: DrawMode, dealt_winnable: bool, budget: u64, cancel: Option<&AtomicBool>) -> Fate {
-    let Some(last) = line.last() else { return Fate::Unknown };
-    match solve(last, mode, budget, cancel).verdict {
+    fate_with(line.len(), dealt_winnable, |i| solve(&line[i], mode, budget, cancel).verdict)
+}
+
+/// The search behind `fate`, for any game: `verdict_at(i)` solves position
+/// `i` of a line of play `len` positions long (0 is the deal).
+pub fn fate_with(len: usize, dealt_winnable: bool, mut verdict_at: impl FnMut(usize) -> Verdict) -> Fate {
+    if len == 0 {
+        return Fate::Unknown;
+    }
+    match verdict_at(len - 1) {
         Verdict::Winnable => return Fate::StillWinnable,
         Verdict::Unknown => return Fate::Unknown,
         Verdict::Unwinnable => {}
     }
-    if line.len() == 1 {
+    if len == 1 {
         return Fate::NeverWinnable;
     }
     if !dealt_winnable {
-        match solve(&line[0], mode, budget, cancel).verdict {
+        match verdict_at(0) {
             Verdict::Winnable => {}
             Verdict::Unwinnable => return Fate::NeverWinnable,
             Verdict::Unknown => return Fate::Unknown,
         }
     }
-    // line[lo] is winnable and line[hi] is not.
-    let (mut lo, mut hi, mut exact) = (0, line.len() - 1, true);
+    // Position lo is winnable and position hi is not.
+    let (mut lo, mut hi, mut exact) = (0, len - 1, true);
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
-        match solve(&line[mid], mode, budget, cancel).verdict {
+        match verdict_at(mid) {
             Verdict::Winnable => lo = mid,
             Verdict::Unwinnable => hi = mid,
             Verdict::Unknown => {

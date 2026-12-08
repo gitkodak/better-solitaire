@@ -79,7 +79,11 @@ pub fn deals(mode: DrawMode, level: Difficulty) -> &'static [u64] {
 /// A deal number of this level, avoiding `avoid` (the deal just played)
 /// when there is a choice. None for Classic or an empty bank.
 pub fn pick(mode: DrawMode, level: Difficulty, rng: &mut SplitMix64, avoid: u64) -> Option<u64> {
-    let deals = deals(mode, level);
+    pick_from(deals(mode, level), rng, avoid)
+}
+
+/// A random deal from `deals`, avoiding `avoid` when there is a choice.
+pub fn pick_from(deals: &[u64], rng: &mut SplitMix64, avoid: u64) -> Option<u64> {
     if deals.is_empty() {
         return None;
     }
