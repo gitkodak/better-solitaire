@@ -5,7 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-NAME="Better Solitaire"
+# BUNDLE_NAME and BUNDLE_ID make a differently named copy (scripts/dev.sh
+# uses them for "Better Solitaire Dev"); the name is what the menu bar shows.
+NAME="${BUNDLE_NAME:-Better Solitaire}"
+ID="${BUNDLE_ID:-dev.bettersolitaire.BetterSolitaire}"
 BIN="better_solitaire"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 OUT="target/release/bundle/$NAME.app"
@@ -34,7 +37,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>$NAME</string>
     <key>CFBundleDisplayName</key><string>$NAME</string>
-    <key>CFBundleIdentifier</key><string>dev.bettersolitaire.BetterSolitaire</string>
+    <key>CFBundleIdentifier</key><string>$ID</string>
     <key>CFBundleExecutable</key><string>$BIN</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>

@@ -24,7 +24,8 @@ use eframe::egui;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Better Solitaire")
+            // A dev copy says so, to tell it apart from the one being played.
+            .with_title(if help::dev_mode() { "Better Solitaire (dev)" } else { "Better Solitaire" })
             .with_inner_size([1100.0, 820.0])
             .with_min_inner_size([560.0, 420.0])
             // The renderer only supports see-through windows if the root

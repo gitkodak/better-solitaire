@@ -30,8 +30,11 @@ Dev mode adds:
 - a **Preview win celebration (dev)** button in Settings (and in the Options
   menu on Windows and Linux)
 
-`scripts/dev.sh` builds and starts a dev copy alongside the normal one. It
-keeps its own settings and records in a "Better Solitaire Dev" folder next
+`scripts/dev.sh` builds and starts a dev copy alongside the normal one. On
+macOS it is its own app bundle, "Better Solitaire Dev" (started from inside
+the bundle; a bare binary would show `better_solitaire` in the menu bar),
+and in dev mode the window title and menu bar say "Better Solitaire (dev)".
+It keeps its own settings and records in a "Better Solitaire Dev" folder next
 to the real one (seeded from your real settings on first run), so dev rage
 quits never count against your records.
 
