@@ -7,6 +7,7 @@ mod celebrate;
 mod deal;
 mod deal_bank;
 mod difficulty;
+mod freecell;
 mod game;
 mod help;
 mod kind;
