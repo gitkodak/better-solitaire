@@ -40,6 +40,34 @@ impl PictureMode {
     }
 }
 
+/// How the player's picture fits a card back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackFit {
+    /// Stretched or shrunk to fill the back exactly.
+    Stretch,
+    /// Fills the back keeping the picture's shape, cropping what spills over.
+    Fill,
+}
+
+impl BackFit {
+    pub const ALL: [BackFit; 2] = [BackFit::Stretch, BackFit::Fill];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BackFit::Stretch => "Stretch",
+            BackFit::Fill => "Fill",
+        }
+    }
+}
+
+/// What is on the back of the cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardBack {
+    Design(Back),
+    /// The player's own picture (see `Settings::back_picture`).
+    Picture,
+}
+
 /// What covers the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Table {
@@ -68,7 +96,11 @@ pub struct Settings {
     pub deal_bag: Vec<DealStyle>,
     pub deal_last: Option<DealStyle>,
     pub deck: Deck,
-    pub back: Back,
+    pub back: CardBack,
+    /// The player's card back picture, copied into the settings folder (in
+    /// the file, just its name there, like `picture`).
+    pub back_picture: Option<PathBuf>,
+    pub back_fit: BackFit,
     pub table: Table,
     /// The player's picture, copied into the settings folder. In the file it
     /// is just the name within that folder (see `picture_from_file`), so the
@@ -94,7 +126,9 @@ impl Default for Settings {
             deal_bag: Vec::new(),
             deal_last: None,
             deck: Deck::Classic,
-            back: Back::BlueLattice,
+            back: CardBack::Design(Back::BlueLattice),
+            back_picture: None,
+            back_fit: BackFit::Stretch,
             table: Table::Builtin(Background::GreenFelt),
             picture: None,
             picture_mode: PictureMode::Fill,
@@ -132,6 +166,7 @@ const DIFFICULTIES: [(Difficulty, &str); 4] = [
     (Difficulty::Hard, "hard"),
     (Difficulty::Classic, "classic"),
 ];
+const FITS: [(BackFit, &str); 2] = [(BackFit::Stretch, "stretch"), (BackFit::Fill, "fill")];
 const MODES: [(PictureMode, &str); 3] =
     [(PictureMode::Stretch, "stretch"), (PictureMode::Fill, "fill"), (PictureMode::Tile, "tile")];
 
@@ -145,6 +180,10 @@ fn parse_name<T: Copy>(table: &[(T, &'static str)], s: &str) -> Option<T> {
 
 impl Settings {
     pub fn to_text(&self) -> String {
+        let back = match self.back {
+            CardBack::Design(b) => name_of(&BACKS, b),
+            CardBack::Picture => "picture",
+        };
         let table = match self.table {
             Table::Builtin(bg) => name_of(&BACKGROUNDS, bg),
             Table::Picture => "picture",
@@ -159,7 +198,8 @@ impl Settings {
              celebrate_outside = {}\n\
              midgame_trash_can = {}\n\
              deck = {}\n\
-             back = {}\n\
+             back = {back}\n\
+             back_fit = {}\n\
              table = {table}\n\
              picture_mode = {}\n",
             self.game.id(),
@@ -170,7 +210,7 @@ impl Settings {
             self.celebrate_outside,
             self.midgame_trash,
             name_of(&DECKS, self.deck),
-            name_of(&BACKS, self.back),
+            name_of(&FITS, self.back_fit),
             name_of(&MODES, self.picture_mode),
         );
         let bag: Vec<&str> = self.rage_bag.iter().map(|s| s.id()).collect();
@@ -187,6 +227,9 @@ impl Settings {
         }
         if let Some(p) = &self.picture {
             out.push_str(&format!("picture = {}\n", p.display()));
+        }
+        if let Some(p) = &self.back_picture {
+            out.push_str(&format!("back_picture = {}\n", p.display()));
         }
         out
     }
@@ -241,7 +284,15 @@ impl Settings {
                 "deal_bag" => s.deal_bag = value.split(',').filter_map(|v| DealStyle::from_id(v.trim())).collect(),
                 "deal_last" => s.deal_last = DealStyle::from_id(value),
                 "deck" => s.deck = parse_name(&DECKS, value).unwrap_or(s.deck),
-                "back" => s.back = parse_name(&BACKS, value).unwrap_or(s.back),
+                "back" => {
+                    if value == "picture" {
+                        s.back = CardBack::Picture;
+                    } else if let Some(b) = parse_name(&BACKS, value) {
+                        s.back = CardBack::Design(b);
+                    }
+                }
+                "back_fit" => s.back_fit = parse_name(&FITS, value).unwrap_or(s.back_fit),
+                "back_picture" if !value.is_empty() => s.back_picture = Some(PathBuf::from(value)),
                 "table" => {
                     if value == "picture" {
                         s.table = Table::Picture;
@@ -257,6 +308,10 @@ impl Settings {
         // A picture table with no picture falls back to the default table.
         if s.table == Table::Picture && s.picture.is_none() {
             s.table = Settings::default().table;
+        }
+        // Likewise picture card backs.
+        if s.back == CardBack::Picture && s.back_picture.is_none() {
+            s.back = Settings::default().back;
         }
         s
     }
@@ -353,7 +408,9 @@ mod tests {
             deal_bag: vec![DealStyle::Hands, DealStyle::Pickup],
             deal_last: Some(DealStyle::Classic),
             deck: Deck::HighContrast,
-            back: Back::GoldChecks,
+            back: CardBack::Picture,
+            back_picture: Some(PathBuf::from("back-picture.jpg")),
+            back_fit: BackFit::Fill,
             table: Table::Picture,
             picture: Some(PathBuf::from("/tmp/some dir/my pic.png")),
             picture_mode: PictureMode::Tile,
@@ -389,6 +446,10 @@ mod tests {
     fn garbage_falls_back_to_defaults() {
         let s = Settings::from_text("game = solitaire\ndraw = 7\ncard_width = huge\nanimation_ms = NaN\ndeck = plaid\nnonsense\n=\nfuture_key = 1\ntable = picture\n");
         assert_eq!(s, Settings::default());
+        // A picture back with no picture is the default back.
+        assert_eq!(Settings::from_text("back = picture\nback_fit = sideways").back, Settings::default().back);
+        let gold = Settings { back: CardBack::Design(Back::GoldChecks), ..Settings::default() };
+        assert_eq!(Settings::from_text(&gold.to_text()), gold);
         let s = Settings::from_text("card_width = 99999");
         assert_eq!(s.card_w, 400.0, "clamped");
     }

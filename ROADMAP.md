@@ -89,6 +89,10 @@
 - The player's own picture as the table: file picker or drag and drop;
   Stretch, Fill (keeps shape, crops) or Tile; copied into the settings
   folder so the original can move
+- The player's own picture on the card backs (any picture, no SVG needed):
+  file picker under Card back; Stretch (the default) or Fill; drawn inside
+  the card's white border and rounded frame, resized to the exact pixels
+  at every card size; copied into the settings folder as back-picture.<ext>
 - **Pyramid**: pairs to 13, Kings alone, three passes through the stock,
   clear the pyramid to win. Click a card then its partner, drag one onto
   the other, or click a card with only one partner to pair at once. Its own
@@ -157,7 +161,5 @@
 
 ## Look and feel (still to do)
 
-- **Your own picture on the card backs** (and maybe faces): any picture,
-  stretched or shrunk to fit the card (a photo of the dog, say). No SVG
-  needed; same import as the table picture
+- **Your own picture on the card faces** (maybe): the backs are done
 - Never a four-colour deck: the user is colour-blind and finds it harder

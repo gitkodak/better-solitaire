@@ -344,6 +344,22 @@ fn pattern_tile(p: Pattern, base: &str, line: &str, accent: &str) -> String {
     }
 }
 
+/// Where a picture goes on a picture card back, in card units: x, y,
+/// width, height and corner radius (the same frame the designs use).
+pub const PICTURE_FRAME: [f32; 5] = [14.0, 14.0, 222.0, 322.0, 10.0];
+
+/// A picture card back, drawn in three layers: this (the card itself), then
+/// the picture inside `PICTURE_FRAME`, then `picture_back_frame_svg` over
+/// its edge.
+pub fn picture_back_card_svg() -> String {
+    wrap(r##"<rect x="1.5" y="1.5" width="247" height="347" rx="16" fill="#fdfdfb" stroke="#9aa3ad" stroke-width="3"/>"##)
+}
+
+pub fn picture_back_frame_svg() -> String {
+    let [x, y, w, h, r] = PICTURE_FRAME;
+    wrap(&format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="none" stroke="#9aa3ad" stroke-width="3"/>"##))
+}
+
 pub fn back_svg(back: Back) -> String {
     let (base, line, accent, frame, pattern) = back.style();
     let tile = pattern_tile(pattern, base, line, accent);

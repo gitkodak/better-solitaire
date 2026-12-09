@@ -6,7 +6,7 @@ mod pyramid_view;
 mod spider_view;
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
@@ -36,10 +36,12 @@ use crate::resume;
 use crate::picture;
 use crate::scoring;
 use crate::spider::{self, Suits};
-use crate::settings::{self, PictureMode, Settings, Table};
+use crate::settings::{self, BackFit, CardBack, PictureMode, Settings, Table};
 use crate::solver::{self, Action, Fate, Line, Verdict, ordinal};
 
 const FELT: Color32 = Color32::from_rgb(24, 92, 58);
+/// Texture name (and thumbnail key prefix) for the picture card back.
+const PICTURE_BACK: &str = "picture-back";
 const MIN_CARD_W: f32 = 50.0;
 const MAX_CARD_W: f32 = 240.0;
 const ASPECT: f32 = art::CARD_H / art::CARD_W;
@@ -120,7 +122,10 @@ struct CardTextures {
     raster: Rasterizer,
     px: u32,
     deck: art::Deck,
-    back: art::Back,
+    back: CardBack,
+    /// The player's card back picture (when loaded) and how it fits.
+    back_image: Option<Arc<image::RgbaImage>>,
+    back_fit: BackFit,
     map: HashMap<Face, TextureHandle>,
     /// Small fixed-size previews for the Appearance window.
     thumbs: HashMap<String, TextureHandle>,
@@ -132,18 +137,43 @@ impl CardTextures {
             raster: Rasterizer::new(),
             px: 0,
             deck: art::Deck::Classic,
-            back: art::Back::BlueLattice,
+            back: Settings::default().back,
+            back_image: None,
+            back_fit: BackFit::Stretch,
             map: HashMap::new(),
             thumbs: HashMap::new(),
         }
     }
 
-    fn set_style(&mut self, deck: art::Deck, back: art::Back) {
-        if (deck, back) != (self.deck, self.back) {
+    fn set_style(&mut self, deck: art::Deck, back: CardBack, image: Option<&Arc<image::RgbaImage>>, fit: BackFit) {
+        let same_image = match (&self.back_image, image) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        };
+        if !same_image || fit != self.back_fit {
+            self.thumbs.retain(|k, _| !k.starts_with(PICTURE_BACK));
+        }
+        if (deck, back, fit) != (self.deck, self.back, self.back_fit) || !same_image {
             self.deck = deck;
             self.back = back;
+            self.back_image = image.cloned();
+            self.back_fit = fit;
             self.map.clear();
         }
+    }
+
+    /// A small picture card back for the Appearance window, if the picture
+    /// is loaded.
+    fn picture_back_thumb(&mut self, ctx: &egui::Context, px: u32) -> Option<egui::TextureId> {
+        let image = self.back_image.clone()?;
+        let (raster, fit) = (&self.raster, self.back_fit);
+        Some(
+            self.thumbs
+                .entry(format!("{PICTURE_BACK}@{px}"))
+                .or_insert_with(|| ctx.load_texture(PICTURE_BACK, raster.picture_back(&image, fit, px), TextureOptions::LINEAR))
+                .id(),
+        )
     }
 
     fn get(&mut self, ctx: &egui::Context, face: Face, px: u32) -> egui::TextureId {
@@ -151,15 +181,22 @@ impl CardTextures {
             self.map.clear();
             self.px = px;
         }
-        let (raster, deck, back) = (&self.raster, self.deck, self.back);
+        let (raster, deck, back, fit) = (&self.raster, self.deck, self.back, self.back_fit);
+        let image = &self.back_image;
         self.map
             .entry(face)
             .or_insert_with(|| {
-                let svg = match face {
-                    Face::Front(r, s) => art::card_svg(r, s, deck),
-                    Face::Back => art::back_svg(back),
+                let pixels = match (face, back, image) {
+                    (Face::Front(r, s), _, _) => raster.rasterize(&art::card_svg(r, s, deck), px),
+                    (Face::Back, CardBack::Picture, Some(img)) => raster.picture_back(img, fit, px),
+                    (Face::Back, CardBack::Design(b), _) => raster.rasterize(&art::back_svg(b), px),
+                    // The picture isn't loaded (yet): the default design.
+                    (Face::Back, CardBack::Picture, None) => {
+                        let CardBack::Design(b) = Settings::default().back else { unreachable!("the default is a design") };
+                        raster.rasterize(&art::back_svg(b), px)
+                    }
                 };
-                ctx.load_texture(format!("{face:?}"), raster.rasterize(&svg, px), TextureOptions::LINEAR)
+                ctx.load_texture(format!("{face:?}"), pixels, TextureOptions::LINEAR)
             })
             .id()
     }
@@ -357,8 +394,11 @@ struct PictureJob {
     /// Just chosen by the player (keep a copy and switch to it), rather than
     /// the table picture already in the settings folder.
     chosen: bool,
-    job: Job<Result<(picture::Picture, Vec<u8>), String>>,
+    job: Job<PictureRead>,
 }
+
+/// A picture read and decoded, with the file's bytes; or why it couldn't be.
+type PictureRead = Result<(picture::Picture, Vec<u8>), String>;
 
 /// A solver search running in the background for a hint.
 struct HintJob {
@@ -569,7 +609,16 @@ pub struct SolitaireApp {
     save_due: Option<Instant>,
     bg_textures: HashMap<Background, TextureHandle>,
     deck: art::Deck,
-    back: art::Back,
+    back: CardBack,
+    /// The player's card back picture (a copy in the settings folder), how
+    /// it fits, and the loaded pixels.
+    back_picture: Option<std::path::PathBuf>,
+    back_fit: BackFit,
+    back_image: Option<(std::path::PathBuf, Arc<image::RgbaImage>)>,
+    back_job: Option<PictureJob>,
+    /// Like `picture_failed`, for the card back picture.
+    back_failed: Option<std::path::PathBuf>,
+    back_error: Option<String>,
     #[cfg(target_os = "macos")]
     menu: Option<help::NativeMenu>,
 }
@@ -993,6 +1042,12 @@ impl SolitaireApp {
             bg_textures: HashMap::new(),
             deck: saved.deck,
             back: saved.back,
+            back_picture: saved.back_picture.as_deref().map(|p| settings::picture_from_file(settings_dir.as_deref(), p)),
+            back_fit: saved.back_fit,
+            back_image: None,
+            back_job: None,
+            back_failed: None,
+            back_error: None,
             settings_dir,
             settings_unreadable,
             saved,
@@ -1147,6 +1202,8 @@ impl SolitaireApp {
             celebrate_outside: self.celebrate_outside,
             deck: self.deck,
             back: self.back,
+            back_picture: self.back_picture.as_deref().map(|p| settings::picture_for_file(self.settings_dir.as_deref(), p)),
+            back_fit: self.back_fit,
             table: self.table,
             midgame_trash: self.midgame_trash,
             rage_bag: self.rage_bag.clone(),
@@ -3004,18 +3061,38 @@ impl SolitaireApp {
         self.picture_job = Some(PictureJob { path, chosen, job: Job::spawn(move |_| picture::load(&p)) });
     }
 
-    /// Picks up a picture read in the background.
-    fn poll_picture(&mut self, ctx: &egui::Context) {
-        let Some(pj) = &self.picture_job else { return };
+    /// The picture a job finished reading: (path, chosen just now, result).
+    /// None while it is still working (or there is no job).
+    fn finished_picture(
+        slot: &mut Option<PictureJob>,
+        ctx: &egui::Context,
+    ) -> Option<(std::path::PathBuf, bool, PictureRead)> {
+        let pj = slot.as_ref()?;
         let result = match pj.job.try_recv() {
             Ok(r) => r,
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(50));
-                return;
+                return None;
             }
             Err(mpsc::TryRecvError::Disconnected) => Err(format!("Couldn't read {}.", pj.path.display())),
         };
-        let PictureJob { path, chosen, .. } = self.picture_job.take().expect("checked above");
+        let PictureJob { path, chosen, .. } = slot.take()?;
+        Some((path, chosen, result))
+    }
+
+    /// Where a picture is kept: a picture just chosen is copied into the
+    /// settings folder under `stem`; one loaded from there stays put.
+    fn keep_picture(&self, path: std::path::PathBuf, chosen: bool, bytes: &[u8], stem: &str) -> Result<std::path::PathBuf, String> {
+        match &self.settings_dir {
+            Some(dir) if chosen => picture::import(&path, bytes, dir, stem).map_err(|e| format!("Couldn't copy the picture: {e}")),
+            // Demo runs leave the settings folder alone.
+            _ => Ok(path),
+        }
+    }
+
+    /// Picks up a table picture read in the background.
+    fn poll_picture(&mut self, ctx: &egui::Context) {
+        let Some((path, chosen, result)) = Self::finished_picture(&mut self.picture_job, ctx) else { return };
         let (pic, bytes) = match result {
             Ok(loaded) => loaded,
             Err(e) => {
@@ -3027,18 +3104,11 @@ impl SolitaireApp {
                 return;
             }
         };
-        let path = if !chosen {
-            path
-        } else {
-            match &self.settings_dir {
-                Some(dir) => match picture::import(&path, &bytes, dir) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        self.picture_error = Some(format!("Couldn't copy the picture: {e}"));
-                        return;
-                    }
-                },
-                None => path, // Demo runs leave the settings folder alone.
+        let path = match self.keep_picture(path, chosen, &bytes, picture::TABLE) {
+            Ok(p) => p,
+            Err(e) => {
+                self.picture_error = Some(e);
+                return;
             }
         };
         let image = egui::ColorImage::from_rgba_unmultiplied(pic.size, &pic.rgba);
@@ -3049,6 +3119,72 @@ impl SolitaireApp {
         self.picture_error = None;
         self.picture = Some(path);
         self.table = Table::Picture;
+    }
+
+    /// Uses a picture on the card backs (read and checked in the
+    /// background, like the table picture).
+    fn set_back_picture(&mut self, src: &std::path::Path) {
+        self.back_error = None;
+        self.start_back_job(src.to_path_buf(), true);
+    }
+
+    fn start_back_job(&mut self, path: std::path::PathBuf, chosen: bool) {
+        let p = path.clone();
+        let job = Job::spawn(move |_| picture::load(&p).map(|(pic, bytes)| (pic.shrunk(picture::BACK_SIDE), bytes)));
+        self.back_job = Some(PictureJob { path, chosen, job });
+    }
+
+    /// Loads the card back picture from the settings folder when there is
+    /// one and it isn't loaded (so its preview shows even when a design is
+    /// in use).
+    fn ensure_back_image(&mut self) {
+        let Some(path) = self.back_picture.clone() else { return };
+        if self.back_image.as_ref().is_some_and(|(p, _)| *p == path)
+            || self.back_job.is_some()
+            || self.back_failed.as_ref() == Some(&path)
+        {
+            return;
+        }
+        self.start_back_job(path, false);
+    }
+
+    fn poll_back_picture(&mut self, ctx: &egui::Context) {
+        let Some((path, chosen, result)) = Self::finished_picture(&mut self.back_job, ctx) else { return };
+        let (pic, bytes) = match result {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                self.back_error = Some(e);
+                if !chosen {
+                    // The default back shows, but the setting is kept.
+                    self.back_failed = Some(path);
+                }
+                return;
+            }
+        };
+        let path = match self.keep_picture(path, chosen, &bytes, picture::BACK) {
+            Ok(p) => p,
+            Err(e) => {
+                self.back_error = Some(e);
+                return;
+            }
+        };
+        self.back_image = Some((path.clone(), Arc::new(pic.into_image())));
+        self.back_failed = None;
+        self.back_error = None;
+        self.back_picture = Some(path);
+        if chosen {
+            self.back = CardBack::Picture;
+        }
+    }
+
+    fn choose_back_picture(&mut self) {
+        let chosen = rfd::FileDialog::new()
+            .set_title("Choose a picture for the card backs")
+            .add_filter("Pictures", &picture::EXTENSIONS)
+            .pick_file();
+        if let Some(path) = chosen {
+            self.set_back_picture(&path);
+        }
     }
 
     fn choose_picture(&mut self) {
@@ -3228,16 +3364,47 @@ impl SolitaireApp {
         ui.horizontal_wrapped(|ui| {
             for back in art::Back::ALL {
                 let id = self.textures.thumb(&ctx, format!("{back:?}"), px, || art::back_svg(back));
-                let clicked = pick(ui, self.back == back, &mut |ui| {
+                let clicked = pick(ui, self.back == CardBack::Design(back), &mut |ui| {
                     let hit = thumb(ui, id);
                     ui.small(back.name());
                     hit
                 });
                 if clicked {
-                    self.back = back;
+                    self.back = CardBack::Design(back);
+                }
+            }
+            // The player's own picture, once there is one.
+            if let Some(id) = self.textures.picture_back_thumb(&ctx, px) {
+                let clicked = pick(ui, self.back == CardBack::Picture, &mut |ui| {
+                    let hit = thumb(ui, id);
+                    ui.small("Your picture");
+                    hit
+                });
+                if clicked {
+                    self.back = CardBack::Picture;
                 }
             }
         });
+        if ui.button("Choose a picture...").on_hover_text("Any picture: a photo of the dog, say").clicked() {
+            self.choose_back_picture();
+        }
+        if self.back == CardBack::Picture {
+            ui.horizontal(|ui| {
+                for fit in BackFit::ALL {
+                    ui.radio_value(&mut self.back_fit, fit, fit.name());
+                }
+            });
+            ui.weak(match self.back_fit {
+                BackFit::Stretch => "Stretched or shrunk to fill the back; the picture may look squashed.",
+                BackFit::Fill => "Fills the back keeping the picture's shape; the edges may be cropped.",
+            });
+        }
+        if self.back_job.as_ref().is_some_and(|j| j.chosen) {
+            ui.label("Loading the picture...");
+        }
+        if let Some(err) = &self.back_error {
+            ui.colored_label(RAGE_RED, err);
+        }
     }
 
     fn win_overlay(&mut self, ctx: &egui::Context) {
@@ -3434,6 +3601,8 @@ impl eframe::App for SolitaireApp {
             self.show_appearance = true;
         }
         self.poll_picture(ctx);
+        self.poll_back_picture(ctx);
+        self.ensure_back_image();
         self.autosave(ctx);
         self.save_progress();
         if self.demo_hint && self.board_area.is_positive() {
@@ -3564,7 +3733,7 @@ impl eframe::App for SolitaireApp {
             .resizable(false)
             .show(&ctx, |ui| self.appearance_ui(ui));
         self.show_appearance = open;
-        self.textures.set_style(self.deck, self.back);
+        self.textures.set_style(self.deck, self.back, self.back_image.as_ref().map(|(_, i)| i), self.back_fit);
         egui::Window::new("About Better Solitaire")
             .open(&mut self.show_about)
             .collapsible(false)

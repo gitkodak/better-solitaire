@@ -3,6 +3,9 @@
 use eframe::egui;
 use resvg::{tiny_skia, usvg};
 
+use crate::art;
+use crate::settings::BackFit;
+
 pub struct Rasterizer {
     options: usvg::Options,
     /// System fonts, loaded lazily the first time a card needs text.
@@ -27,15 +30,104 @@ impl Rasterizer {
         Some((w, h, pixmap.take()))
     }
 
-    pub fn rasterize(&self, svg: &str, width_px: u32) -> egui::ColorImage {
-        match self.render_rgba(svg, width_px) {
-            Some((w, h, data)) => {
-                egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &data)
-            }
-            // Magenta makes a broken SVG obvious instead of invisible.
-            None => egui::ColorImage::from_rgba_premultiplied([1, 1], &[255, 0, 255, 255]),
-        }
+    /// Draws `svg` over what is already in `pixmap`, scaled to fill it.
+    fn render_over(&self, svg: &str, pixmap: &mut tiny_skia::Pixmap) -> Option<()> {
+        let resolvers = usvg::Resolvers { font: &self.fonts, ..Default::default() };
+        let tree = usvg::Tree::from_str(svg, &self.options, &resolvers).ok()?;
+        let size = tree.size();
+        let t = tiny_skia::Transform::from_scale(
+            pixmap.width() as f32 / size.width(),
+            pixmap.height() as f32 / size.height(),
+        );
+        resvg::render(&tree, t, &mut pixmap.as_mut());
+        Some(())
     }
+
+    /// A card back with the player's picture in its frame, `width_px` wide
+    /// (premultiplied RGBA). The picture is resized to the exact pixels it
+    /// covers, so it is sharp at every card size.
+    pub fn picture_back_rgba(&self, pic: &image::RgbaImage, fit: BackFit, width_px: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let w = width_px.max(1);
+        let h = ((w as f32) * art::CARD_H / art::CARD_W).round().max(1.0) as u32;
+        let mut pixmap = tiny_skia::Pixmap::new(w, h)?;
+        self.render_over(&art::picture_back_card_svg(), &mut pixmap)?;
+
+        let s = w as f32 / art::CARD_W;
+        let [fx, fy, fw, fh, fr] = art::PICTURE_FRAME.map(|v| v * s);
+        let (pw, ph) = (pic.width().max(1) as f32, pic.height().max(1) as f32);
+        // The picture's size on the card, and where its corner goes.
+        let (tw, th) = match fit {
+            BackFit::Stretch => (fw, fh),
+            BackFit::Fill => {
+                let k = (fw / pw).max(fh / ph);
+                (pw * k, ph * k)
+            }
+        };
+        let (tw_px, th_px) = (tw.round().max(1.0) as u32, th.round().max(1.0) as u32);
+        let (ox, oy) = (fx + (fw - tw_px as f32) / 2.0, fy + (fh - th_px as f32) / 2.0);
+        let sized = image::imageops::resize(pic, tw_px, th_px, image::imageops::FilterType::CatmullRom);
+        let mut data = sized.into_raw();
+        for px in data.chunks_exact_mut(4) {
+            let a = u16::from(px[3]);
+            for c in &mut px[..3] {
+                *c = ((u16::from(*c) * a + 127) / 255) as u8;
+            }
+        }
+        let picture = tiny_skia::Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(tw_px, th_px)?)?;
+        let paint = tiny_skia::Paint {
+            anti_alias: true,
+            shader: tiny_skia::Pattern::new(
+                picture.as_ref(),
+                tiny_skia::SpreadMode::Pad,
+                tiny_skia::FilterQuality::Nearest,
+                1.0,
+                tiny_skia::Transform::from_translate(ox, oy),
+            ),
+            ..tiny_skia::Paint::default()
+        };
+        // The frame's rounded rectangle is the clip: the picture only
+        // shows inside it.
+        let frame = round_rect(fx, fy, fw, fh, fr)?;
+        pixmap.fill_path(&frame, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+        self.render_over(&art::picture_back_frame_svg(), &mut pixmap)?;
+        Some((w, h, pixmap.take()))
+    }
+
+    pub fn picture_back(&self, pic: &image::RgbaImage, fit: BackFit, width_px: u32) -> egui::ColorImage {
+        to_color_image(self.picture_back_rgba(pic, fit, width_px))
+    }
+
+    pub fn rasterize(&self, svg: &str, width_px: u32) -> egui::ColorImage {
+        to_color_image(self.render_rgba(svg, width_px))
+    }
+}
+
+fn to_color_image(rendered: Option<(u32, u32, Vec<u8>)>) -> egui::ColorImage {
+    match rendered {
+        Some((w, h, data)) => egui::ColorImage::from_rgba_premultiplied([w as usize, h as usize], &data),
+        // Magenta makes a broken image obvious instead of invisible.
+        None => egui::ColorImage::from_rgba_premultiplied([1, 1], &[255, 0, 255, 255]),
+    }
+}
+
+/// A rectangle with rounded corners of radius `r`.
+fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia::Path> {
+    let r = r.min(w / 2.0).min(h / 2.0);
+    // Control-point distance for a quarter circle drawn as a cubic.
+    let k = r * 0.552_284_8;
+    let (x1, y1) = (x + w, y + h);
+    let mut p = tiny_skia::PathBuilder::new();
+    p.move_to(x + r, y);
+    p.line_to(x1 - r, y);
+    p.cubic_to(x1 - r + k, y, x1, y + r - k, x1, y + r);
+    p.line_to(x1, y1 - r);
+    p.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+    p.line_to(x + r, y1);
+    p.cubic_to(x + r - k, y1, x, y1 - r + k, x, y1 - r);
+    p.line_to(x, y + r);
+    p.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    p.close();
+    p.finish()
 }
 
 #[cfg(test)]
@@ -43,6 +135,39 @@ mod tests {
     use super::*;
     use crate::art;
     use crate::cards::Suit;
+
+    #[test]
+    fn a_picture_back_is_the_picture_inside_the_card_frame() {
+        // A wide picture: its left quarter green, the rest red.
+        let pic = image::RgbaImage::from_fn(400, 100, |x, _| {
+            if x < 100 { image::Rgba([0, 200, 0, 255]) } else { image::Rgba([220, 0, 0, 255]) }
+        });
+        let r = Rasterizer::new();
+        let at = |data: &[u8], w: u32, x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [data[i], data[i + 1], data[i + 2], data[i + 3]]
+        };
+        let (w, h, stretch) = r.picture_back_rgba(&pic, BackFit::Stretch, 250).unwrap();
+        assert_eq!((w, h), (250, 350));
+        assert_eq!(at(&stretch, w, 0, 0)[3], 0, "the card's rounded corner is see-through");
+        assert!(at(&stretch, w, 7, 175)[..3].iter().all(|&c| c > 240), "white card border round the picture");
+        // Stretched, the whole picture shows: green near the frame's left.
+        let left = at(&stretch, w, 30, 175);
+        assert!(left[1] > 150 && left[0] < 50, "stretched: expected green at the left, got {left:?}");
+        let right = at(&stretch, w, 220, 175);
+        assert!(right[0] > 150 && right[1] < 50, "stretched: expected red at the right, got {right:?}");
+        // Filled, the picture keeps its shape: only its middle shows, so no
+        // green anywhere in the frame.
+        let (_, _, fill) = r.picture_back_rgba(&pic, BackFit::Fill, 250).unwrap();
+        let left = at(&fill, w, 30, 175);
+        assert!(left[0] > 150 && left[1] < 50, "filled: expected red at the left, got {left:?}");
+        // Any card size works, tiny included.
+        for px in [1, 17, 800] {
+            let (w, h, _) = r.picture_back_rgba(&pic, BackFit::Fill, px).unwrap();
+            assert_eq!(w, px);
+            assert!(h >= 1);
+        }
+    }
 
     #[test]
     fn every_card_renders() {

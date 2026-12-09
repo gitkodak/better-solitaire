@@ -62,22 +62,50 @@ fn decode(bytes: &[u8]) -> Result<Picture, String> {
     Ok(Picture { size: [rgba.width() as usize, rgba.height() as usize], rgba: rgba.into_raw() })
 }
 
+/// File names (before the extension) for the pictures kept in the settings
+/// folder.
+pub const TABLE: &str = "table-picture";
+pub const BACK: &str = "back-picture";
+
+/// Card back pictures are shrunk to this on their longest side once
+/// loaded: plenty for the biggest card on a high-resolution screen, and
+/// quick to resize whenever the card size changes.
+pub const BACK_SIDE: u32 = 1600;
+
+impl Picture {
+    /// The same picture no bigger than `max` on its longest side.
+    pub fn shrunk(self, max: u32) -> Picture {
+        let [w, h] = self.size.map(|v| v as u32);
+        if w.max(h) <= max {
+            return self;
+        }
+        let img = image::RgbaImage::from_raw(w, h, self.rgba).expect("size matches the pixels");
+        let small = image::DynamicImage::ImageRgba8(img).resize(max, max, image::imageops::FilterType::Triangle).to_rgba8();
+        Picture { size: [small.width() as usize, small.height() as usize], rgba: small.into_raw() }
+    }
+
+    pub fn into_image(self) -> image::RgbaImage {
+        let [w, h] = self.size.map(|v| v as u32);
+        image::RgbaImage::from_raw(w, h, self.rgba).expect("size matches the pixels")
+    }
+}
+
 /// Keeps the picture (`bytes`, read from `src`) in the settings folder as
-/// `table-picture.<ext>`, so moving or deleting the original does not lose
-/// the table. Older copies are removed.
-pub fn import(src: &Path, bytes: &[u8], dir: &Path) -> std::io::Result<PathBuf> {
+/// `<stem>.<ext>` (stem `TABLE` or `BACK`), so moving or deleting the
+/// original does not lose it. Older copies under that stem are removed.
+pub fn import(src: &Path, bytes: &[u8], dir: &Path, stem: &str) -> std::io::Result<PathBuf> {
     let ext = src
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .filter(|e| EXTENSIONS.contains(&e.as_str()))
         .unwrap_or_else(|| "png".into());
-    let name = format!("table-picture.{ext}");
+    let name = format!("{stem}.{ext}");
     let dest = dir.join(&name);
     if src != dest {
         store::write_atomic(dir, &name, bytes)?;
         for old in EXTENSIONS.iter().filter(|&&old| old != ext) {
-            let _ = std::fs::remove_file(dir.join(format!("table-picture.{old}")));
+            let _ = std::fs::remove_file(dir.join(format!("{stem}.{old}")));
         }
     }
     Ok(dest)
@@ -138,9 +166,15 @@ mod tests {
         let (_, bytes) = load(&src).unwrap();
         std::fs::create_dir_all(&settings).unwrap();
         std::fs::write(settings.join("table-picture.jpg"), b"an older picture").unwrap();
-        let copy = import(&src, &bytes, &settings).unwrap();
+        std::fs::write(settings.join("back-picture.png"), b"the card back").unwrap();
+        let copy = import(&src, &bytes, &settings, TABLE).unwrap();
         assert_eq!(copy, settings.join("table-picture.png"));
         assert!(!settings.join("table-picture.jpg").exists(), "older copy kept");
+        assert!(settings.join("back-picture.png").exists(), "the card back picture went too");
+        // A card back picture is kept under its own name, beside the table's.
+        let back = import(&src, &bytes, &settings, BACK).unwrap();
+        assert_eq!(back, settings.join("back-picture.png"));
+        assert!(copy.exists(), "importing the back removed the table picture");
         std::fs::remove_file(&src).unwrap();
         let (pic, _) = load(&copy).expect("the copy outlives the original");
         assert_eq!(pic.size, [5, 3]);
@@ -150,6 +184,17 @@ mod tests {
         std::fs::write(dir.join("fake.png"), b"not a picture").unwrap();
         assert!(load(&dir.join("fake.png")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shrinking_keeps_the_shape() {
+        let pic = Picture { size: [4000, 1000], rgba: vec![7; 4000 * 1000 * 4] };
+        let small = pic.shrunk(BACK_SIDE);
+        assert_eq!(small.size, [1600, 400]);
+        assert_eq!(small.rgba.len(), 1600 * 400 * 4);
+        let tiny = Picture { size: [10, 20], rgba: vec![1; 800] }.shrunk(BACK_SIDE);
+        assert_eq!(tiny.size, [10, 20], "small pictures are left alone");
+        assert_eq!(tiny.into_image().dimensions(), (10, 20));
     }
 
     #[test]

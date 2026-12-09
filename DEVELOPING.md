@@ -70,10 +70,14 @@ removed once the game is won or given up. Loading replays the moves with
 range-checked while parsing; a file that doesn't replay is ignored. Demo
 runs and `BETTER_SOLITAIRE_DEAL` runs neither load nor save it.
 
-The table picture is kept as `table-picture.<ext>` and stored in
-settings.txt by name only, so the folder can move. Pictures are read and
-decoded on a background thread, with size limits (256 MB file, 16384
-pixels a side).
+The table picture is kept as `table-picture.<ext>` and the card back
+picture as `back-picture.<ext>`, each stored in settings.txt by name only,
+so the folder can move. Pictures are read and decoded on a background
+thread, with size limits (256 MB file, 16384 pixels a side). A card back
+picture is then shrunk to 1600 pixels at most and composited by
+`Rasterizer::picture_back` (card SVG, the picture resized to the frame's
+exact pixels and clipped to its rounded rectangle, the frame SVG on top),
+cached per card size like the designs.
 
 ## Background work
 

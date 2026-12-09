@@ -331,16 +331,24 @@ Choose the card faces, the card back, and the table:
   colors, red and black.
 - **Minimal**: a big number and suit in the corner and one large suit symbol
   in the middle.
-- **Card backs**: six colors and patterns.
+- **Card backs**: six colors and patterns, or **your own picture** (a photo
+  of the dog, say): click **Choose a picture...** under Card back. Then pick
+  how it fits:
+  - **Stretch** stretches or shrinks it to fill the back exactly; the
+    picture may look squashed.
+  - **Fill** fills the back keeping the picture's shape; the edges may be
+    cropped.
 - **Table**: green, blue or red felt, wood, slate, or a casino pattern.
-- **Your own picture**: click **Choose a picture...** in Appearance, or drop
-  a picture file onto the game window. Then pick how it covers the table:
+- **Your own picture on the table**: click **Choose a picture...** under
+  Table, or drop a picture file onto the game window. Then pick how it
+  covers the table:
   - **Stretch** fills the table exactly; the picture may look squashed.
   - **Fill** fills the table keeping the picture's shape; the edges may be
     cropped.
   - **Tile** repeats the picture at its own size.
 
-  The game keeps its own copy, so moving or deleting the original is fine.
+  The game keeps its own copy of each picture, so moving or deleting the
+  original is fine. Pictures can be PNG, JPEG, GIF, WebP or BMP.
 
 Your choices are remembered the next time you play.
 
@@ -355,5 +363,4 @@ produces the same deal.
 ## Coming soon
 
 - **More games**, such as TriPeaks.
-- **Your own picture on the card backs.**
 - **More ways to rage quit.**
