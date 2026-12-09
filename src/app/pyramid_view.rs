@@ -275,7 +275,7 @@ impl SolitaireApp {
 
         if let Some((can, _)) = &self.trash {
             let textures = &mut self.textures;
-            can.paint(painter, &mut |k, up| textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px));
+            can.paint(painter, &mut |k, up| textures.get(ctx, Face::of_key(k, up), px));
             return;
         }
         if let Some(rage) = &self.rage {
@@ -314,7 +314,7 @@ impl SolitaireApp {
         }
         if let Some(deal) = &self.deal {
             let textures = &mut self.textures;
-            deal.paint(painter, &mut |k, up| textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px));
+            deal.paint(painter, &mut |k, up| textures.get(ctx, Face::of_key(k, up), px));
         }
 
         // The picked-up card, and the cards it could pair with.

@@ -22,12 +22,15 @@ pub struct Card {
     pub rank: u8,
     pub suit: Suit,
     pub face_up: bool,
+    /// Which copy of this card (Spider plays with two decks or more, so
+    /// several cards share a rank and suit); 0 everywhere else.
+    pub copy: u8,
 }
 
 impl Card {
     pub fn new(rank: u8, suit: Suit) -> Self {
         debug_assert!((1..=13).contains(&rank));
-        Card { rank, suit, face_up: false }
+        Card { rank, suit, face_up: false, copy: 0 }
     }
 
     pub fn up(mut self) -> Self {

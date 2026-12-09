@@ -818,7 +818,7 @@ mod tests {
         assert!(b.pyramid.iter().all(|c| c.is_some_and(|c| c.face_up)));
         assert_eq!(format!("{top:?} {first_stock:?}"), PINNED);
     }
-    const PINNED: &str = "Card { rank: 7, suit: Diamonds, face_up: true } Card { rank: 7, suit: Spades, face_up: false }";
+    const PINNED: &str = "Card { rank: 7, suit: Diamonds, face_up: true, copy: 0 } Card { rank: 7, suit: Spades, face_up: false, copy: 0 }";
 
     fn c(rank: u8) -> Card {
         Card::new(rank, Suit::Hearts).up()

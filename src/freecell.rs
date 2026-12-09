@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(Board::deal(1), Board::deal(1));
         assert_eq!(format!("{:?}", b.cols[0][0]), PINNED);
     }
-    const PINNED: &str = "Card { rank: 7, suit: Diamonds, face_up: true }";
+    const PINNED: &str = "Card { rank: 7, suit: Diamonds, face_up: true, copy: 0 }";
 
     #[test]
     fn building_and_supermoves() {

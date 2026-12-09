@@ -20,6 +20,7 @@ mod scoring;
 mod trash;
 mod settings;
 mod solver;
+mod spider;
 
 use eframe::egui;
 

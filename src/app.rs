@@ -103,6 +103,11 @@ impl Face {
     fn of(card: Card) -> Face {
         if card.face_up { Face::Front(card.rank, card.suit) } else { Face::Back }
     }
+
+    /// The picture for a card known by its key (copies look the same).
+    fn of_key(k: CardKey, up: bool) -> Face {
+        if up { Face::Front(crate::anim::face_rank(k), k.1) } else { Face::Back }
+    }
 }
 
 /// Rasterized card images for the current deck, back and on-screen pixel
@@ -2107,7 +2112,7 @@ impl SolitaireApp {
                     let origin = ui.ctx().input(|i| i.viewport().inner_rect.map(|r| r.min)).unwrap_or(bounds.min);
                     let ctx = ui.ctx().clone();
                     sim.paint(ui.painter(), -origin.to_vec2(), &mut |k, up| {
-                        textures.get(&ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
+                        textures.get(&ctx, Face::of_key(k, up), px)
                     });
                     if let Some(rage) = rage {
                         paint_limb(rage, board_area, card_w, ui.painter(), window_origin - origin);
@@ -2123,7 +2128,7 @@ impl SolitaireApp {
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("celebration")));
             let offset = -active.origin.to_vec2();
             active.sim.paint(&painter, offset, &mut |k, up| {
-                textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
+                textures.get(ctx, Face::of_key(k, up), px)
             });
             if let Some(rage) = rage {
                 paint_limb(rage, board_area, card_w, &painter, Vec2::ZERO);
@@ -2461,7 +2466,7 @@ impl SolitaireApp {
         if let Some((can, _)) = &self.trash {
             let textures = &mut self.textures;
             can.paint(painter, &mut |k, up| {
-                textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px)
+                textures.get(ctx, Face::of_key(k, up), px)
             });
             return;
         }
@@ -2506,7 +2511,7 @@ impl SolitaireApp {
         }
         if let Some(deal) = &self.deal {
             let textures = &mut self.textures;
-            deal.paint(painter, &mut |k, up| textures.get(ctx, if up { Face::Front(k.0, k.1) } else { Face::Back }, px));
+            deal.paint(painter, &mut |k, up| textures.get(ctx, Face::of_key(k, up), px));
         }
 
         self.paint_hint(painter, &layout, ctx);

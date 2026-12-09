@@ -11,10 +11,18 @@ use eframe::egui::Rect;
 
 use crate::cards::{Card, Suit};
 
+/// A card's identity on the table: its rank (with the copy number in the
+/// high bits, for Spider's duplicate cards) and suit. Use `face_rank` to get
+/// the rank back.
 pub type CardKey = (u8, Suit);
 
 pub fn key(c: Card) -> CardKey {
-    (c.rank, c.suit)
+    (c.rank | (c.copy << 4), c.suit)
+}
+
+/// The rank shown on the card with this key.
+pub fn face_rank(k: CardKey) -> u8 {
+    k.0 & 0x0F
 }
 
 struct Tween {
