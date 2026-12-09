@@ -306,6 +306,8 @@ pub const TO_FOUNDATION: i32 = 10;
 struct Snapshot {
     board: Board,
     score: i32,
+    /// The move made from this position.
+    m: Move,
 }
 
 #[derive(Clone)]
@@ -326,7 +328,7 @@ impl Game {
 
     /// Plays a move (and the automatic moves after it).
     pub fn try_move(&mut self, m: Move) -> bool {
-        let snap = Snapshot { board: self.board.clone(), score: self.score };
+        let snap = Snapshot { board: self.board.clone(), score: self.score, m };
         let before = self.board.on_foundations();
         if !self.board.play(m) {
             return false;
@@ -365,6 +367,24 @@ impl Game {
 
     pub fn line(&self) -> Vec<Board> {
         self.history.iter().map(|s| s.board.clone()).chain(std::iter::once(self.board.clone())).collect()
+    }
+
+    /// The moves along the current line of play (undone ones are not on it).
+    pub fn steps(&self) -> Vec<Move> {
+        self.history.iter().map(|s| s.m).collect()
+    }
+
+    /// The game reached by playing `moves_made` from deal `seed`, or None if
+    /// any of them isn't legal there. `moves` is the move counter to show.
+    pub fn replay(seed: u64, moves_made: &[Move], moves: u32) -> Option<Game> {
+        let mut g = Game::new(seed);
+        for &m in moves_made {
+            if !g.try_move(m) {
+                return None;
+            }
+        }
+        g.moves = moves.max(g.moves);
+        Some(g)
     }
 }
 

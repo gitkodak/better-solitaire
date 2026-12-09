@@ -48,7 +48,7 @@ dev rage quits never count against your records.
 
 ## Saved files
 
-Settings, records and the table picture live in the settings folder (see
+Settings, records, the game in progress and the table picture live in the settings folder (see
 `settings::config_dir`). Everything that writes there goes through
 `store.rs`:
 
@@ -61,6 +61,14 @@ Settings, records and the table picture live in the settings folder (see
 - records are changed with `records::update`, which re-reads the file under
   the folder's lock, applies the change and writes it back, so two running
   copies of the game both count.
+
+The game in progress is `game.txt` (`resume.rs`): the deal's seed, the
+level, the clock, the move counter and the moves along the undo line
+(each game's `steps()`), written after every action and on quit, and
+removed once the game is won or given up. Loading replays the moves with
+`Game::replay`, which refuses any move that isn't legal, with indexes
+range-checked while parsing; a file that doesn't replay is ignored. Demo
+runs and `BETTER_SOLITAIRE_DEAL` runs neither load nor save it.
 
 The table picture is kept as `table-picture.<ext>` and stored in
 settings.txt by name only, so the folder can move. Pictures are read and

@@ -32,6 +32,7 @@ use crate::rage::{self as rage_fx, Crack, Style as RageStyle};
 use crate::records::{self, Mode as RecordMode, NewRecord, Records};
 use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
+use crate::resume;
 use crate::picture;
 use crate::scoring;
 use crate::spider::{self, Suits};
@@ -176,9 +177,15 @@ impl CardTextures {
 struct Timer {
     started: Option<Instant>,
     frozen: Option<Duration>,
+    /// Time already played before this run (a game picked up from last
+    /// time). The clock carries on from it at the next move.
+    carried: Duration,
 }
 
 impl Timer {
+    fn carried_over(played: Duration) -> Timer {
+        Timer { carried: played, ..Timer::default() }
+    }
     fn start_if_needed(&mut self) {
         self.started.get_or_insert_with(Instant::now);
     }
@@ -188,8 +195,7 @@ impl Timer {
         }
     }
     fn elapsed(&self) -> Duration {
-        self.frozen
-            .unwrap_or_else(|| self.started.map(|s| s.elapsed()).unwrap_or_default())
+        self.frozen.unwrap_or_else(|| self.carried + self.started.map(|s| s.elapsed()).unwrap_or_default())
     }
     fn running(&self) -> bool {
         self.started.is_some() && self.frozen.is_none()
@@ -201,6 +207,16 @@ struct Drag {
     count: usize,
     /// Pointer position relative to the top-left of the grabbed card.
     grab: Vec2,
+}
+
+/// Moves made in the game of this kind (before the app exists).
+fn kind_moves(kind: GameKind, game: &Game, pyr: &pyramid::Game, fc: &freecell::Game, sp: &spider::Game) -> u32 {
+    match kind {
+        GameKind::Klondike => game.moves,
+        GameKind::Pyramid => pyr.moves,
+        GameKind::FreeCell => fc.moves,
+        GameKind::Spider => sp.moves,
+    }
 }
 
 /// The card width actually used: the chosen size, shrunk if needed so all
@@ -502,6 +518,11 @@ pub struct SolitaireApp {
     /// This deal is a surprise unwinnable one; bin it once it has landed.
     game_surprise: bool,
     surprise_pending: bool,
+    /// Keep the game in progress between runs (not for demo runs).
+    keep_progress: bool,
+    /// What `save_progress` last wrote: the game and its move count, or
+    /// None for "no game in progress".
+    progress_saved: Option<Option<(GameKind, u64, u32)>>,
     /// The next deal must be a real one ("Deal me a real one").
     force_real: bool,
     /// Optional mid-game trash can, and its per-game state.
@@ -795,9 +816,9 @@ impl SolitaireApp {
         let store_warning = (!problems.is_empty()).then(|| {
             format!("Couldn't read your saved {}; they won't be saved over this time.", problems.join(" or "))
         });
-        let draw_mode = saved.draw_mode;
+        let mut draw_mode = saved.draw_mode;
         let difficulty = saved.difficulty;
-        let kind = saved.game;
+        let mut kind = saved.game;
         let mut rng = SplitMix64::new(random_seed());
         let (seed, mut game_difficulty) = deal_for(draw_mode, difficulty, &mut rng, 0);
         let mut game = Game::new(seed, draw_mode);
@@ -813,7 +834,7 @@ impl SolitaireApp {
             fc = freecell::Game::new(seed);
             game_difficulty = level;
         }
-        let spider_suits = saved.spider_suits;
+        let mut spider_suits = saved.spider_suits;
         let mut sp = spider::Game::new(1, spider_suits);
         if kind == GameKind::Spider {
             let (seed, level) = spider::deal_for(spider_suits, difficulty, &mut rng, 0);
@@ -828,6 +849,36 @@ impl SolitaireApp {
             sp = spider::Game::new(seed, spider_suits);
             game_difficulty = Difficulty::Classic;
         }
+        // The game left in progress last time, if any: carry on with it.
+        // (Not for demo runs, or when a deal is asked for.)
+        let keep_progress = demo.is_empty() && settings_dir.is_some();
+        let resumed = if keep_progress && std::env::var_os("BETTER_SOLITAIRE_DEAL").is_none() {
+            settings_dir.as_deref().and_then(resume::load)
+        } else {
+            None
+        };
+        let mut timer = Timer::default();
+        let mut game_surprise = false;
+        if let Some(r) = resumed.as_ref().map(|r| (r.level, r.surprise, r.elapsed)) {
+            (game_difficulty, game_surprise, timer) = (r.0, r.1, Timer::carried_over(r.2));
+        }
+        let resumed = resumed.map(|r| r.game);
+        if let Some(r) = resumed {
+            kind = r.kind();
+            match r {
+                resume::Playing::Klondike(g) => {
+                    draw_mode = g.draw_mode;
+                    game = g;
+                }
+                resume::Playing::Pyramid(g) => pyr = g,
+                resume::Playing::FreeCell(g) => fc = g,
+                resume::Playing::Spider(g) => {
+                    spider_suits = g.suits;
+                    sp = g;
+                }
+            }
+        }
+        let is_resumed = game_surprise || timer.carried > Duration::ZERO || kind_moves(kind, &game, &pyr, &fc, &sp) > 0;
         match demo.as_str() {
             d if d == "win" || d.starts_with("win-") => {
                 game.board = demo_win_board();
@@ -871,14 +922,15 @@ impl SolitaireApp {
             textures: CardTextures::new(),
             drag: None,
             timer: if demo == "stuck" {
-                Timer { started: Instant::now().checked_sub(STUCK_MIN_TIME), frozen: None }
+                Timer { started: Instant::now().checked_sub(STUCK_MIN_TIME), ..Timer::default() }
             } else {
-                Timer::default()
+                timer
             },
             tweens: Tweens::default(),
             last_auto: Instant::now(),
             board_area: Rect::NOTHING,
-            pending_deal_anim: true,
+            // A game picked up from last time is already dealt.
+            pending_deal_anim: !is_resumed,
             deal: None,
             deal_choice: saved.deal,
             deal_bag: saved.deal_bag.clone(),
@@ -911,13 +963,17 @@ impl SolitaireApp {
             },
             confirm_reset: false,
             trash: None,
-            game_surprise: false,
+            game_surprise,
+            keep_progress,
+            progress_saved: None,
             surprise_pending: demo == "trash",
             force_real: false,
             midgame_trash: saved.midgame_trash,
             midgame_rolled: false,
             midgame_job: None,
-            notice: store_warning.map(|w| (w, Instant::now())),
+            notice: store_warning
+                .or_else(|| is_resumed.then(|| "Welcome back: here's the game you left.".to_string()))
+                .map(|w| (w, Instant::now())),
             last_game: None,
             stuck_job: None,
             demo_rage: demo.starts_with("rage"),
@@ -962,6 +1018,49 @@ impl SolitaireApp {
             GameKind::Pyramid => self.pyr.moves,
             GameKind::FreeCell => self.fc.moves,
             GameKind::Spider => self.sp.moves,
+        }
+    }
+
+    /// The game in progress, as what identifies its state: which game, its
+    /// deal and its move counter (which every action, undo included, moves
+    /// on). None when there is nothing to carry on with: no move made yet,
+    /// won, or given up.
+    fn progress(&self) -> Option<(GameKind, u64, u32)> {
+        (self.moves() > 0 && !self.won() && self.rage.is_none()).then(|| (self.playing, self.seed(), self.moves()))
+    }
+
+    /// Keeps the game in progress for next time (or forgets it when there
+    /// is none), whenever that changes.
+    fn save_progress(&mut self) {
+        if !self.keep_progress {
+            return;
+        }
+        let now = self.progress();
+        if self.progress_saved == Some(now) {
+            return;
+        }
+        self.progress_saved = Some(now);
+        let Some(dir) = self.settings_dir.clone() else { return };
+        let result = match now {
+            None => resume::clear(&dir),
+            Some(_) => {
+                let game = match self.playing {
+                    GameKind::Klondike => resume::PlayingRef::Klondike(&self.game),
+                    GameKind::Pyramid => resume::PlayingRef::Pyramid(&self.pyr),
+                    GameKind::FreeCell => resume::PlayingRef::FreeCell(&self.fc),
+                    GameKind::Spider => resume::PlayingRef::Spider(&self.sp),
+                };
+                let s = resume::ToSave {
+                    level: self.game_difficulty,
+                    surprise: self.game_surprise,
+                    elapsed: self.timer.elapsed(),
+                    game,
+                };
+                resume::save(&dir, &s)
+            }
+        };
+        if let Err(e) = result {
+            eprintln!("could not save the game in progress to {}: {e}", dir.display());
         }
     }
 
@@ -3336,6 +3435,7 @@ impl eframe::App for SolitaireApp {
         }
         self.poll_picture(ctx);
         self.autosave(ctx);
+        self.save_progress();
         if self.demo_hint && self.board_area.is_positive() {
             self.demo_hint = false;
             self.request_hint();
@@ -3413,6 +3513,9 @@ impl eframe::App for SolitaireApp {
         if current != self.saved {
             self.save_now(current);
         }
+        // Saved after every move already; again now for the time played.
+        self.progress_saved = None;
+        self.save_progress();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

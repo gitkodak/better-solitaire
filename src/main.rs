@@ -17,6 +17,7 @@ mod pyramid;
 mod rage;
 mod records;
 mod render;
+mod resume;
 mod scoring;
 mod trash;
 mod settings;

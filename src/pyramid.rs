@@ -200,6 +200,8 @@ pub const RECYCLE: i32 = -20;
 struct Snapshot {
     board: Board,
     score: i32,
+    /// The action taken from this position.
+    act: Act,
 }
 
 #[derive(Clone)]
@@ -216,12 +218,12 @@ impl Game {
         Game { board: Board::deal(seed), seed, moves: 0, score: 0, history: Vec::new() }
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot { board: self.board.clone(), score: self.score }
+    fn snapshot(&self, act: Act) -> Snapshot {
+        Snapshot { board: self.board.clone(), score: self.score, act }
     }
 
     pub fn try_remove(&mut self, a: Spot, b: Option<Spot>) -> bool {
-        let snap = self.snapshot();
+        let snap = self.snapshot(Act::Remove(a, b));
         if !self.board.remove(a, b) {
             return false;
         }
@@ -237,7 +239,7 @@ impl Game {
     }
 
     pub fn click_stock(&mut self) -> bool {
-        let snap = self.snapshot();
+        let snap = self.snapshot(Act::Draw);
         match self.board.draw() {
             DrawOutcome::Nothing => false,
             outcome => {
@@ -273,6 +275,25 @@ impl Game {
             }
             None => false,
         }
+    }
+
+    /// The actions along the current line of play (undone ones are not on
+    /// it).
+    pub fn steps(&self) -> Vec<Act> {
+        self.history.iter().map(|s| s.act).collect()
+    }
+
+    /// The game reached by playing `acts` from deal `seed`, or None if any
+    /// of them isn't legal there. `moves` is the move counter to show.
+    pub fn replay(seed: u64, acts: &[Act], moves: u32) -> Option<Game> {
+        let mut g = Game::new(seed);
+        for &act in acts {
+            if !g.apply(act) {
+                return None;
+            }
+        }
+        g.moves = moves.max(g.moves);
+        Some(g)
     }
 
     /// Every position along the current line of play, deal first.

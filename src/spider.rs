@@ -296,6 +296,8 @@ pub const REVEAL: i32 = 5;
 struct Snapshot {
     board: Board,
     score: i32,
+    /// The action taken from this position.
+    act: Act,
 }
 
 #[derive(Clone)]
@@ -320,7 +322,7 @@ impl Game {
     }
 
     pub fn try_move(&mut self, from: usize, idx: usize, to: usize) -> bool {
-        let snap = Snapshot { board: self.board.clone(), score: self.score };
+        let snap = Snapshot { board: self.board.clone(), score: self.score, act: Act::Move { from, idx, to } };
         match self.board.apply_move(from, idx, to) {
             Some((revealed, cleared)) => {
                 self.record(snap, revealed, cleared);
@@ -331,7 +333,7 @@ impl Game {
     }
 
     pub fn deal(&mut self) -> bool {
-        let snap = Snapshot { board: self.board.clone(), score: self.score };
+        let snap = Snapshot { board: self.board.clone(), score: self.score, act: Act::Deal };
         match self.board.deal_row() {
             Some(cleared) => {
                 self.record(snap, 0, cleared);
@@ -374,6 +376,25 @@ impl Game {
 
     pub fn line(&self) -> Vec<Board> {
         self.history.iter().map(|s| s.board.clone()).chain(std::iter::once(self.board.clone())).collect()
+    }
+
+    /// The actions along the current line of play (undone ones are not on
+    /// it).
+    pub fn steps(&self) -> Vec<Act> {
+        self.history.iter().map(|s| s.act).collect()
+    }
+
+    /// The game reached by playing `acts` from deal `seed`, or None if any
+    /// of them isn't legal there. `moves` is the move counter to show.
+    pub fn replay(seed: u64, suits: Suits, acts: &[Act], moves: u32) -> Option<Game> {
+        let mut g = Game::new(seed, suits);
+        for &act in acts {
+            if !g.apply(act) {
+                return None;
+            }
+        }
+        g.moves = moves.max(g.moves);
+        Some(g)
     }
 }
 

@@ -215,6 +215,13 @@ In Pyramid:
 The score never goes below zero. Undo restores your score but still counts as a
 move.
 
+## Quitting partway through
+
+Quit in the middle of a game and it is waiting for you the next time you
+open Better Solitaire, exactly as you left it, Undo included. The clock
+picks up from where it stopped at your next move, so time away doesn't
+count. A game left this way isn't counted as given up.
+
 ## Finding out afterward
 
 When you give up on a game, by starting a new one or with rage quit, the

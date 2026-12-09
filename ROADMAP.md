@@ -39,6 +39,11 @@
 - macOS menu bar: Settings (Cmd+,), Game and View menus
 - Settings remembered between launches (settings.txt in the platform
   settings folder; demo runs never touch it)
+- **The game in progress is kept between runs** (game.txt): saved after
+  every move and on quit, picked up on the next launch with its undo
+  history, level, clock and move count. Stored as the deal plus the moves
+  along the undo line and replayed through the game's own rules, so a
+  damaged file can't produce an impossible position
 - Cards shrink to fit the window when the chosen size would overflow
 - **Rage quit wind-up**: before every style, the table shakes harder and
   harder while the whole window turns red; the red drains away just before

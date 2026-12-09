@@ -254,10 +254,20 @@ impl Board {
     }
 }
 
+/// One player action, as kept for saving and replaying a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Move { from: PileId, count: usize, to: PileId },
+    /// Clicked the stock: drew, or turned the waste back over.
+    Stock,
+}
+
+/// The position before an action, and the action taken from it.
 #[derive(Clone)]
 struct Snapshot {
     board: Board,
     score: i32,
+    step: Step,
 }
 
 pub struct Game {
@@ -282,8 +292,8 @@ impl Game {
         }
     }
 
-    fn snapshot(&self) -> Snapshot {
-        Snapshot { board: self.board.clone(), score: self.score }
+    fn snapshot(&self, step: Step) -> Snapshot {
+        Snapshot { board: self.board.clone(), score: self.score, step }
     }
 
     fn add_score(&mut self, points: i32) {
@@ -291,7 +301,7 @@ impl Game {
     }
 
     pub fn try_move(&mut self, from: PileId, count: usize, to: PileId) -> bool {
-        let snap = self.snapshot();
+        let snap = self.snapshot(Step::Move { from, count, to });
         match self.board.apply_move(from, count, to) {
             Some(outcome) => {
                 self.history.push(snap);
@@ -304,7 +314,7 @@ impl Game {
     }
 
     pub fn click_stock(&mut self) -> bool {
-        let snap = self.snapshot();
+        let snap = self.snapshot(Step::Stock);
         match self.board.draw(self.draw_mode) {
             DrawOutcome::Nothing => false,
             outcome => {
@@ -334,6 +344,30 @@ impl Game {
     /// actions.
     pub fn line(&self) -> Vec<Board> {
         self.history.iter().map(|s| s.board.clone()).chain(std::iter::once(self.board.clone())).collect()
+    }
+
+    /// The actions along the current line of play, from the deal (undone
+    /// ones are not on it).
+    pub fn steps(&self) -> Vec<Step> {
+        self.history.iter().map(|s| s.step).collect()
+    }
+
+    /// The game reached by playing `steps` from deal `seed`, or None if any
+    /// of them isn't a legal move there. `moves` is the move counter to
+    /// show (it also counts undos, which `steps` leaves out).
+    pub fn replay(seed: u64, draw_mode: DrawMode, steps: &[Step], moves: u32) -> Option<Game> {
+        let mut g = Game::new(seed, draw_mode);
+        for &step in steps {
+            let ok = match step {
+                Step::Move { from, count, to } => g.try_move(from, count, to),
+                Step::Stock => g.click_stock(),
+            };
+            if !ok {
+                return None;
+            }
+        }
+        g.moves = moves.max(g.moves);
+        Some(g)
     }
 
     /// Restores the board and score. Undo still counts as a move, so the
