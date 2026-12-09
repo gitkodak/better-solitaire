@@ -480,7 +480,7 @@ pub const CAT_DONE: f32 = CAT_LEAVE + CAT_WALK;
 
 /// Which way swat `i` goes, given the first one's direction.
 pub fn cat_swat_dir(i: usize, first: f32) -> f32 {
-    if i % 2 == 0 { first } else { -first }
+    if i.is_multiple_of(2) { first } else { -first }
 }
 
 /// How long after the style starts the result box may appear.
@@ -918,7 +918,7 @@ pub fn paint_axe(painter: &egui::Painter, card_w: f32, hole: Pos2, side: f32, t:
     }
     // How raised the axe is (0 = blade in the hole, 1 = wound back).
     let next = AXE_CHOPS.iter().copied().find(|&c| c > t);
-    let prev = AXE_CHOPS.iter().copied().filter(|&c| c <= t).last();
+    let prev = AXE_CHOPS.iter().copied().rfind(|&c| c <= t);
     let raised = match (prev, next) {
         (_, Some(c)) if t >= c - 0.09 => (c - t) / 0.09,
         (Some(p), _) if t - p < 0.07 => 0.0,
@@ -1724,7 +1724,7 @@ mod tests {
     fn cat_scatters_then_squats_then_leaves() {
         assert!(CAT_SWATS.windows(2).all(|w| w[0] < w[1]));
         assert!(CAT_LAND < CAT_SWATS[0] && *CAT_SWATS.last().unwrap() < CAT_SQUAT);
-        assert!(CAT_SQUAT < CAT_POOP && CAT_POOP < CAT_LEAVE && CAT_LEAVE < CAT_DONE);
+        const { assert!(CAT_SQUAT < CAT_POOP && CAT_POOP < CAT_LEAVE && CAT_LEAVE < CAT_DONE) };
         assert_eq!(cat_swat_dir(0, 1.0), 1.0);
         assert_eq!(cat_swat_dir(1, 1.0), -1.0, "the paw alternates");
         assert_eq!(result_after(Style::Cat), CAT_DONE);

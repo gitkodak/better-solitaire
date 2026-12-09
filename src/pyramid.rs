@@ -421,7 +421,7 @@ impl Solver<'_> {
             return false;
         }
         self.nodes += 1;
-        if self.nodes > self.budget || (self.nodes % 4096 == 0 && self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))) {
+        if self.nodes > self.budget || (self.nodes.is_multiple_of(4096) && self.cancel.is_some_and(|c| c.load(Ordering::Relaxed))) {
             self.out_of_budget = true;
             return false;
         }
@@ -795,9 +795,9 @@ mod tests {
         assert_eq!(covers(0), Some((1, 2)));
         assert_eq!(covers(4), Some((7, 8)));
         assert_eq!(covers(21), None);
-        for i in 0..PYRAMID {
+        for (i, &cover) in COVERS.iter().enumerate() {
             let expect = covers(i).map_or(0, |(a, b)| (1 << a) | (1 << b));
-            assert_eq!(COVERS[i], expect, "card {i}");
+            assert_eq!(cover, expect, "card {i}");
         }
         // The top card has everything below it; a bottom card nothing.
         assert_eq!(BELOW[0], ((1u32 << PYRAMID) - 1) & !1);

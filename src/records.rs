@@ -4,11 +4,15 @@
 //! form.
 
 use std::collections::HashMap;
+use std::io;
 use std::path::Path;
 
 use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
 use crate::spider::Suits;
+use crate::store;
+
+const FILE: &str = "records.txt";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -24,7 +28,9 @@ pub struct Stats {
 
 impl Stats {
     pub fn win_percent(&self) -> Option<u32> {
-        (self.played > 0).then(|| (self.won * 100 + self.played / 2) / self.played)
+        // (In u64: a hand-edited file can hold numbers that would overflow.)
+        let (won, played) = (u64::from(self.won), u64::from(self.played));
+        (played > 0).then(|| ((won * 100 + played / 2) / played) as u32)
     }
 }
 
@@ -226,15 +232,23 @@ impl Records {
     }
 }
 
-pub fn load(dir: &Path) -> Records {
-    std::fs::read_to_string(dir.join("records.txt")).map(|t| Records::from_text(&t)).unwrap_or_default()
+/// The records kept in `dir` (none yet if there is no file). An error means
+/// the file is there but couldn't be read: it must be left alone.
+pub fn load(dir: &Path) -> io::Result<Records> {
+    Ok(store::read_text(dir, FILE)?.into_text().map(|t| Records::from_text(&t)).unwrap_or_default())
 }
 
-pub fn save(dir: &Path, records: &Records) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join("records.txt.tmp");
-    std::fs::write(&tmp, records.to_text())?;
-    std::fs::rename(tmp, dir.join("records.txt"))
+/// Changes the records kept in `dir`: reads them afresh (another running
+/// copy of the game may have added to them), applies `f`, and writes them
+/// back, all under the folder's lock. Returns the records as saved and
+/// what `f` returned. If the file can't be read, nothing is written.
+pub fn update<R>(dir: &Path, f: impl FnOnce(&mut Records) -> R) -> io::Result<(Records, R)> {
+    store::with_lock(dir, || {
+        let mut records = load(dir)?;
+        let out = f(&mut records);
+        store::write_atomic(dir, FILE, records.to_text().as_bytes())?;
+        Ok((records, out))
+    })
 }
 
 #[cfg(test)]
@@ -302,11 +316,50 @@ mod tests {
     fn saves_and_loads() {
         let dir = std::env::temp_dir().join(format!("bs-records-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(load(&dir), Records::default());
-        let mut r = Records::default();
-        r.record_win(M, L, 300, 120, 900);
-        save(&dir, &r).unwrap();
-        assert_eq!(load(&dir), r);
+        assert_eq!(load(&dir).unwrap(), Records::default());
+        let (saved, new) = update(&dir, |r| r.record_win(M, L, 300, 120, 900)).unwrap();
+        assert_eq!(new, vec![NewRecord::FirstWin]);
+        assert_eq!(load(&dir).unwrap(), saved);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_running_copies_both_count() {
+        // Each copy loaded the records at start; each then records a game.
+        // Neither may undo the other.
+        let dir = std::env::temp_dir().join(format!("bs-records-two-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        update(&dir, |r| r.record_win(M, L, 300, 120, 900)).unwrap();
+        update(&dir, |r| r.record_loss(M, L)).unwrap();
+        let s = load(&dir).unwrap().get(M, L);
+        assert_eq!((s.played, s.won, s.streak), (2, 1, 0));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn records_that_cannot_be_read_are_never_overwritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("bs-records-locked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, "draw1.medium.played = 500\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&path).is_err() {
+            assert!(load(&dir).is_err());
+            assert!(update(&dir, |r| r.record_loss(M, L)).is_err());
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "draw1.medium.played = 500\n", "overwritten");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn win_percent_survives_huge_numbers() {
+        let s = Stats { played: u32::MAX, won: u32::MAX, ..Stats::default() };
+        assert_eq!(s.win_percent(), Some(100));
+        let s = Stats { played: 3, won: 1, ..Stats::default() };
+        assert_eq!(s.win_percent(), Some(33));
     }
 }

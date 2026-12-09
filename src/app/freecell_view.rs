@@ -1,8 +1,7 @@
 //! FreeCell on screen: layout, painting, clicks and drags, hints.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
@@ -11,6 +10,7 @@ use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
 use crate::cards::Card;
 use crate::freecell::{self, COLS, CELLS, Loc, Move};
+use crate::job::Job;
 use crate::solver::Verdict;
 
 /// The card width actually used: the chosen size, shrunk so eight columns
@@ -119,8 +119,7 @@ impl FcLayout {
 /// A FreeCell hint being worked out in the background.
 pub(super) struct FcHintJob {
     board: freecell::Board,
-    rx: mpsc::Receiver<(Verdict, Option<Move>)>,
-    cancel: Arc<AtomicBool>,
+    job: Job<(Verdict, Option<Move>)>,
 }
 
 const ALL_LOCS: [Loc; 16] = [
@@ -182,10 +181,9 @@ impl SolitaireApp {
         let dur = self.anim_duration();
         for pl in layout.placed(&self.fc.board) {
             let k = key(pl.card);
-            if let Some(old) = before.get(&k) {
-                if old.min.distance(pl.rect.min) > 0.5 {
-                    self.tweens.start(k, *old, dur, Duration::ZERO);
-                }
+            if let Some(old) = before.get(&k)
+                && old.min.distance(pl.rect.min) > 0.5 {
+                self.tweens.start(k, *old, dur, Duration::ZERO);
             }
         }
     }
@@ -234,10 +232,9 @@ impl SolitaireApp {
             Loc::Cell(_) => 1,
             Loc::Found(_) => return,
         };
-        if let Loc::Col(i) = hit.loc {
-            if count > self.fc.board.run_len(i) {
-                return;
-            }
+        if let Loc::Col(i) = hit.loc
+            && count > self.fc.board.run_len(i) {
+            return;
         }
         self.fc_drag = Some((hit.loc, count, p - hit.rect.min));
     }
@@ -405,27 +402,22 @@ impl SolitaireApp {
             return;
         }
         let board = self.fc.board.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let (b, c) = (board.clone(), cancel.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(freecell::hint(&b, Some(&c)));
-        });
-        self.fc_hint_job = Some(FcHintJob { board, rx, cancel });
+        let b = board.clone();
+        let job = Job::spawn(move |cancel| freecell::hint(&b, Some(cancel)));
+        self.fc_hint_job = Some(FcHintJob { board, job });
         self.fc_hint = None;
         self.hint_note = Some("Thinking...".into());
     }
 
     pub(super) fn cancel_fc_hint(&mut self) {
-        if let Some(job) = self.fc_hint_job.take() {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+        // Dropping the job stops its search.
+        self.fc_hint_job = None;
         self.fc_hint = None;
     }
 
     pub(super) fn poll_fc_hint(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.fc_hint_job else { return };
-        let (verdict, m) = match job.rx.try_recv() {
+        let (verdict, m) = match job.job.try_recv() {
             Ok(answer) => answer,
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(50));

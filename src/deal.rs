@@ -744,7 +744,7 @@ impl DealShow {
         let u = self.card_w;
         for (i, (d, p)) in self.cards.iter().zip(&self.paths).enumerate() {
             let k = (t - p.start) / p.dur;
-            if k < 0.0 || k > 1.6 {
+            if !(0.0..=1.6).contains(&k) {
                 continue;
             }
             // Carrying the card, then (once it is down) off and away.
@@ -908,7 +908,7 @@ mod tests {
         let deck = Rect::from_min_size(pos2(20.0, 20.0), vec2(80.0, 112.0));
         let make = |n: usize, style| {
             let cards = (0..n)
-                .map(|i| Dealt { card: (1 + (i % 13) as u8 | ((i / 52) as u8) << 4, Suit::ALL[i % 4]), face_up: true, from: deck, to: Rect::from_min_size(pos2(100.0 + 50.0 * (i % 10) as f32, 200.0 + 10.0 * (i / 10) as f32), vec2(80.0, 112.0)) })
+                .map(|i| Dealt { card: ((1 + (i % 13) as u8) | (((i / 52) as u8) << 4), Suit::ALL[i % 4]), face_up: true, from: deck, to: Rect::from_min_size(pos2(100.0 + 50.0 * (i % 10) as f32, 200.0 + 10.0 * (i / 10) as f32), vec2(80.0, 112.0)) })
                 .collect();
             DealShow::new(style, cards, area, 80.0, 1.0, 3)
         };

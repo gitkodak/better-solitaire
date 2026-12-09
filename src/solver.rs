@@ -258,12 +258,11 @@ impl State {
             while moved {
                 moved = false;
                 for col in 0..7 {
-                    if let Some(c) = self.top(col) {
-                        if self.can_found(c) && self.safe_to_found(c) {
-                            self.apply(SMove::TabToFound { col: col as u8 });
-                            path.push(SMove::TabToFound { col: col as u8 });
-                            moved = true;
-                        }
+                    if let Some(c) = self.top(col)
+                        && self.can_found(c) && self.safe_to_found(c) {
+                        self.apply(SMove::TabToFound { col: col as u8 });
+                        path.push(SMove::TabToFound { col: col as u8 });
+                        moved = true;
                     }
                 }
             }
@@ -362,10 +361,9 @@ impl State {
         }) || (0..self.tlen as usize).any(|at| reach & (1 << at) != 0 && rank(self.talon[at]) == 13);
 
         for col in 0..7 {
-            if let Some(c) = self.top(col) {
-                if self.can_found(c) {
-                    out.push((100, SMove::TabToFound { col: col as u8 }));
-                }
+            if let Some(c) = self.top(col)
+                && self.can_found(c) {
+                out.push((100, SMove::TabToFound { col: col as u8 }));
             }
         }
         for at in 0..self.tlen as usize {
@@ -523,10 +521,31 @@ struct Search<'a> {
     aborted: bool,
     /// Perturbs move order for restarts; None keeps the heuristic order.
     jitter: Option<SplitMix64>,
+    /// How deep the recursion is, and how deep it may go (see MAX_DEPTH).
+    depth: u32,
+    max_depth: u32,
 }
 
+/// The deepest the search recurses. Every level is a position not seen
+/// before, so only the node budget would stop it otherwise, and millions of
+/// levels would overflow even the solver thread's big stack, which kills the
+/// whole game rather than just the search. Winning lines are a few hundred
+/// moves; past this the search gives up (Unknown).
+const MAX_DEPTH: u32 = 10_000;
+
 impl Search<'_> {
-    fn dfs(&mut self, mut s: State) -> bool {
+    fn dfs(&mut self, s: State) -> bool {
+        if self.depth >= self.max_depth {
+            self.aborted = true;
+            return false;
+        }
+        self.depth += 1;
+        let won = self.dfs_here(s);
+        self.depth -= 1;
+        won
+    }
+
+    fn dfs_here(&mut self, mut s: State) -> bool {
         let mark = self.path.len();
         s.auto_moves(self.three, &mut self.path);
         if s.won() {
@@ -587,13 +606,13 @@ pub fn solve_with(board: &Board, mode: DrawMode, max_nodes: u64, cancel: Option<
     // times with the order perturbed. A restart that finishes its search is
     // just as conclusive as the first attempt.
     const RESTARTS: u64 = 3;
-    let first = search_once(board, mode, max_nodes / 2, cancel, tight, None);
+    let first = search_once(board, mode, max_nodes / 2, cancel, tight, None, MAX_DEPTH);
     if first.verdict != Verdict::Unknown {
         return first;
     }
     let mut nodes = first.nodes;
     for seed in 1..=RESTARTS {
-        let r = search_once(board, mode, max_nodes / 2 / RESTARTS, cancel, tight, Some(SplitMix64::new(seed)));
+        let r = search_once(board, mode, max_nodes / 2 / RESTARTS, cancel, tight, Some(SplitMix64::new(seed)), MAX_DEPTH);
         nodes += r.nodes;
         if r.verdict != Verdict::Unknown {
             return Report { nodes, ..r };
@@ -609,6 +628,7 @@ fn search_once(
     cancel: Option<&AtomicBool>,
     tight: bool,
     jitter: Option<SplitMix64>,
+    max_depth: u32,
 ) -> Report {
     let start = State::from_board(board);
     let three = mode == DrawMode::Three;
@@ -628,6 +648,8 @@ fn search_once(
                     path: Vec::new(),
                     aborted: false,
                     jitter,
+                    depth: 0,
+                    max_depth,
                 };
                 let won = search.dfs(start);
                 let verdict = if won {
@@ -974,6 +996,16 @@ mod tests {
     }
 
     #[test]
+    fn too_deep_a_search_gives_up_as_unknown() {
+        // Find a deal this budget wins, then cap the depth below what it
+        // needs: the answer must be Unknown, never Unwinnable.
+        let (b, mode) = (1..=12)
+            .flat_map(|seed| [DrawMode::One, DrawMode::Three].map(|m| (Board::deal(seed), m)))
+            .find(|(b, m)| search_once(b, *m, 200_000, None, true, None, MAX_DEPTH).verdict == Verdict::Winnable)
+            .expect("some deal solves");
+        assert_eq!(search_once(&b, mode, 200_000, None, true, None, 3).verdict, Verdict::Unknown);
+    }
+    #[test]
     fn cancel_stops_the_search() {
         let cancel = AtomicBool::new(true);
         let r = solve(&Board::deal(5), DrawMode::Three, u64::MAX, Some(&cancel));
@@ -1059,8 +1091,7 @@ mod tests {
 
     #[test]
     fn heuristic_prefers_foundation_then_reveal_then_draw() {
-        let mut b = Board::default();
-        b.waste = vec![up(1, Hearts)];
+        let b = Board { waste: vec![up(1, Hearts)], ..Board::default() };
         assert!(matches!(heuristic_action(&b), Some(Action::Move { to: PileId::Foundation(_), .. })));
 
         let mut b = Board::default();
@@ -1071,8 +1102,7 @@ mod tests {
             Some(Action::Move { from: PileId::Tableau(0), count: 1, to: PileId::Tableau(1) })
         );
 
-        let mut b = Board::default();
-        b.stock = vec![Card::new(5, Clubs)];
+        let b = Board { stock: vec![Card::new(5, Clubs)], ..Board::default() };
         assert_eq!(heuristic_action(&b), Some(Action::Draw));
         assert_eq!(heuristic_action(&Board::default()), None);
     }

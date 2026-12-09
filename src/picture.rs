@@ -1,14 +1,22 @@
 //! The player's own picture as the table.
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{Rect, Vec2, pos2, vec2};
 
 use crate::settings::PictureMode;
+use crate::store;
 
 /// Larger pictures are scaled down to this on their longest side, which
 /// keeps them within what any graphics card accepts as one texture.
 pub const MAX_SIDE: u32 = 4096;
+
+/// Pictures bigger than this, as a file or once decoded, are turned away
+/// rather than risk running out of memory (no photo comes close).
+const MAX_FILE_BYTES: u64 = 256 << 20;
+const MAX_DECODED_SIDE: u32 = 16_384;
+const MAX_DECODE_ALLOC: u64 = 512 << 20;
 
 pub const EXTENSIONS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
@@ -24,13 +32,27 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
-pub fn load(path: &Path) -> Result<Picture, String> {
-    let img = image::ImageReader::open(path)
-        .map_err(|e| format!("Couldn't open {}: {e}", path.display()))?
-        .with_guessed_format()
-        .map_err(|e| format!("Couldn't read {}: {e}", path.display()))?
-        .decode()
-        .map_err(|e| format!("{} isn't a picture this game can show ({e})", path.display()))?;
+/// Reads and decodes a picture. Slow for big photos: call it off the UI
+/// thread. Returns the file's bytes too, so the copy kept in the settings
+/// folder is exactly what was checked.
+pub fn load(path: &Path) -> Result<(Picture, Vec<u8>), String> {
+    let size = std::fs::metadata(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?.len();
+    if size > MAX_FILE_BYTES {
+        return Err(format!("{} is too big a file for the table (over {} MB).", path.display(), MAX_FILE_BYTES >> 20));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Couldn't open {}: {e}", path.display()))?;
+    let picture = decode(&bytes).map_err(|e| format!("{} isn't a picture this game can show ({e})", path.display()))?;
+    Ok((picture, bytes))
+}
+
+fn decode(bytes: &[u8]) -> Result<Picture, String> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DECODED_SIDE);
+    limits.max_image_height = Some(MAX_DECODED_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let img = if img.width().max(img.height()) > MAX_SIDE {
         img.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
     } else {
@@ -40,20 +62,23 @@ pub fn load(path: &Path) -> Result<Picture, String> {
     Ok(Picture { size: [rgba.width() as usize, rgba.height() as usize], rgba: rgba.into_raw() })
 }
 
-/// Copies the picture into the settings folder as `table-picture.<ext>`, so
-/// moving or deleting the original does not lose the table. Older copies are
-/// removed.
-pub fn import(src: &Path, dir: &Path) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
-    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase();
-    let dest = dir.join(format!("table-picture.{ext}"));
+/// Keeps the picture (`bytes`, read from `src`) in the settings folder as
+/// `table-picture.<ext>`, so moving or deleting the original does not lose
+/// the table. Older copies are removed.
+pub fn import(src: &Path, bytes: &[u8], dir: &Path) -> std::io::Result<PathBuf> {
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| EXTENSIONS.contains(&e.as_str()))
+        .unwrap_or_else(|| "png".into());
+    let name = format!("table-picture.{ext}");
+    let dest = dir.join(&name);
     if src != dest {
-        let tmp = dir.join(format!("table-picture.tmp.{ext}"));
-        std::fs::copy(src, &tmp)?;
-        for old in EXTENSIONS {
+        store::write_atomic(dir, &name, bytes)?;
+        for old in EXTENSIONS.iter().filter(|&&old| old != ext) {
             let _ = std::fs::remove_file(dir.join(format!("table-picture.{old}")));
         }
-        std::fs::rename(tmp, &dest)?;
     }
     Ok(dest)
 }
@@ -110,10 +135,14 @@ mod tests {
         assert!(!is_supported(Path::new("notes.txt")));
 
         let settings = dir.join("settings");
-        let copy = import(&src, &settings).unwrap();
+        let (_, bytes) = load(&src).unwrap();
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(settings.join("table-picture.jpg"), b"an older picture").unwrap();
+        let copy = import(&src, &bytes, &settings).unwrap();
         assert_eq!(copy, settings.join("table-picture.png"));
+        assert!(!settings.join("table-picture.jpg").exists(), "older copy kept");
         std::fs::remove_file(&src).unwrap();
-        let pic = load(&copy).expect("the copy outlives the original");
+        let (pic, _) = load(&copy).expect("the copy outlives the original");
         assert_eq!(pic.size, [5, 3]);
         assert_eq!(&pic.rgba[..4], &[10, 200, 30, 255]);
 
@@ -121,5 +150,33 @@ mod tests {
         std::fs::write(dir.join("fake.png"), b"not a picture").unwrap();
         assert!(load(&dir.join("fake.png")).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn turns_away_pictures_too_big_to_decode() {
+        // A tiny file claiming to be enormous: a PNG header for 100000 x 100000.
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        // IHDR width and height sit at bytes 16..24.
+        png[16..20].copy_from_slice(&100_000u32.to_be_bytes());
+        png[20..24].copy_from_slice(&100_000u32.to_be_bytes());
+        // Fix the chunk's checksum (over type and data, bytes 12..29) so it
+        // is the size, not the checksum, that is turned away.
+        let crc = png[12..29].iter().fold(!0u32, |mut c, &b| {
+            c ^= u32::from(b);
+            for _ in 0..8 {
+                c = if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 };
+            }
+            c
+        });
+        png[29..33].copy_from_slice(&(!crc).to_be_bytes());
+        let err = decode(&png).err().expect("decoded a 100000-pixel-wide picture");
+        assert!(err.to_lowercase().contains("limit"), "{err}");
+        // An ordinary picture still decodes.
+        let mut ok = Vec::new();
+        image::RgbaImage::from_pixel(64, 48, image::Rgba([1, 2, 3, 255])).write_to(&mut Cursor::new(&mut ok), image::ImageFormat::Png).unwrap();
+        assert_eq!(decode(&ok).unwrap().size, [64, 48]);
     }
 }

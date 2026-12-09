@@ -7,6 +7,10 @@ compiled into the app); plans live in ROADMAP.md.
 
 - `cargo run` runs a development build.
 - `cargo test` runs the test suite.
+- `scripts/check.sh` runs everything worth checking before a commit: the
+  release build, the tests, clippy with warnings as errors, and
+  `cargo audit` against the RustSec advisory database (if installed:
+  `cargo install --locked cargo-audit`). It stops at the first failure.
 - `scripts/bundle-macos.sh [--universal]` builds
   `target/release/bundle/Better Solitaire.app`.
 - `scripts/publish-local.sh` builds the bundle and installs it to
@@ -36,9 +40,40 @@ Dev mode adds:
 macOS it is its own app bundle, "Better Solitaire Dev" (started from inside
 the bundle; a bare binary would show `better_solitaire` in the menu bar),
 and in dev mode the window title and menu bar say "Better Solitaire (dev)".
-It keeps its own settings and records in a "Better Solitaire Dev" folder next
-to the real one (seeded from your real settings on first run), so dev rage
-quits never count against your records.
+In dev mode the game keeps its own settings and records in a "Better
+Solitaire Dev" folder next to the real one (it copies your real settings
+there on first run, never the records), however dev mode was turned on, so
+dev rage quits never count against your records.
+`BETTER_SOLITAIRE_CONFIG_DIR` still overrides the folder.
+
+## Saved files
+
+Settings, records and the table picture live in the settings folder (see
+`settings::config_dir`). Everything that writes there goes through
+`store.rs`:
+
+- writes go to a uniquely named temporary file, are flushed to disk, then
+  renamed into place, so a crash leaves the old file or the new one;
+- a file that is there but can't be read is never treated as missing: the
+  game warns, starts from defaults and does not save over it; a file with
+  bytes that aren't text is copied to `<name>.bad-<seconds>` before it is
+  repaired;
+- records are changed with `records::update`, which re-reads the file under
+  the folder's lock, applies the change and writes it back, so two running
+  copies of the game both count.
+
+The table picture is kept as `table-picture.<ext>` and stored in
+settings.txt by name only, so the folder can move. Pictures are read and
+decoded on a background thread, with size limits (256 MB file, 16384
+pixels a side).
+
+## Background work
+
+Solver searches and picture decoding run as `job::Job`s. Dropping a job
+sets its cancel flag, which the solvers check as they go, so a search that
+is replaced or no longer wanted stops instead of running on. The Klondike
+search also caps its recursion depth (`MAX_DEPTH`) and reports Unknown past
+it, rather than risk overflowing its stack.
 
 ## Demo states
 

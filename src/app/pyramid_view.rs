@@ -1,8 +1,7 @@
 //! Pyramid on screen: layout, painting, clicks and drags, hints.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
@@ -11,6 +10,7 @@ use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
 use crate::cards::Card;
 use crate::pyramid::{self, Act, Spot};
+use crate::job::Job;
 use crate::solver::Verdict;
 
 /// The card width actually used: the chosen size, shrunk so seven cards
@@ -121,8 +121,7 @@ impl PyLayout {
 /// A Pyramid hint being worked out in the background.
 pub(super) struct PyHintJob {
     board: pyramid::Board,
-    rx: mpsc::Receiver<(Verdict, Option<Act>)>,
-    cancel: Arc<AtomicBool>,
+    job: Job<(Verdict, Option<Act>)>,
 }
 
 impl SolitaireApp {
@@ -153,10 +152,9 @@ impl SolitaireApp {
         let dur = self.anim_duration();
         for pl in layout.placed(&self.pyr.board) {
             let k = key(pl.card);
-            if let Some(old) = before.get(&k) {
-                if old.min.distance(pl.rect.min) > 0.5 {
-                    self.tweens.start(k, *old, dur, Duration::ZERO);
-                }
+            if let Some(old) = before.get(&k)
+                && old.min.distance(pl.rect.min) > 0.5 {
+                self.tweens.start(k, *old, dur, Duration::ZERO);
             }
         }
     }
@@ -373,27 +371,22 @@ impl SolitaireApp {
             return;
         }
         let board = self.pyr.board.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let (b, c) = (board.clone(), cancel.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(pyramid::hint(&b, Some(&c)));
-        });
-        self.pyr_hint_job = Some(PyHintJob { board, rx, cancel });
+        let b = board.clone();
+        let job = Job::spawn(move |cancel| pyramid::hint(&b, Some(cancel)));
+        self.pyr_hint_job = Some(PyHintJob { board, job });
         self.pyr_hint = None;
         self.hint_note = Some("Thinking...".into());
     }
 
     pub(super) fn cancel_pyr_hint(&mut self) {
-        if let Some(job) = self.pyr_hint_job.take() {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+        // Dropping the job stops its search.
+        self.pyr_hint_job = None;
         self.pyr_hint = None;
     }
 
     pub(super) fn poll_pyr_hint(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.pyr_hint_job else { return };
-        let (verdict, act) = match job.rx.try_recv() {
+        let (verdict, act) = match job.job.try_recv() {
             Ok(answer) => answer,
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(50));

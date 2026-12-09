@@ -13,6 +13,17 @@ BIN="better_solitaire"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 OUT="target/release/bundle/$NAME.app"
 
+# The name becomes a folder that is deleted and rebuilt, and both values go
+# into the Info.plist XML: allow only plain names.
+if [[ ! "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9\ ._-]*$ || "$NAME" == *..* ]]; then
+    echo "BUNDLE_NAME must be letters, digits, spaces, '.', '_' or '-' (got: $NAME)" >&2
+    exit 1
+fi
+if [[ ! "$ID" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+    echo "BUNDLE_ID must be letters, digits, '.' or '-' (got: $ID)" >&2
+    exit 1
+fi
+
 if [[ "${1:-}" == "--universal" ]]; then
     rustup target add aarch64-apple-darwin x86_64-apple-darwin
     cargo build --release --target aarch64-apple-darwin
@@ -49,6 +60,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-# Ad-hoc signature so Apple Silicon will launch it locally.
-codesign --force --deep --sign - "$OUT" >/dev/null
+# Ad-hoc signature so Apple Silicon will launch it locally. (The bundle has
+# one executable and nothing nested, so no --deep, which Apple deprecates.)
+codesign --force --sign - "$OUT" >/dev/null
 echo "Built: $OUT"

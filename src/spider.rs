@@ -476,7 +476,7 @@ pub fn solve(board: &Board, budget: u64, cancel: Option<&AtomicBool>) -> Report 
     let mut expanded = 0u64;
     while let Some(Reverse((_, idx))) = open.pop() {
         expanded += 1;
-        if expanded > budget || (expanded % 1024 == 0 && cancel.is_some_and(|c| c.load(Ordering::Relaxed))) {
+        if expanded > budget || (expanded.is_multiple_of(1024) && cancel.is_some_and(|c| c.load(Ordering::Relaxed))) {
             return Report { verdict: Verdict::Unknown, nodes: expanded, solution: Vec::new() };
         }
         let b = unpack(&waiting[idx as usize].take().expect("each position is looked at once"), &stock);

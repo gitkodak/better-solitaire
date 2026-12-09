@@ -162,13 +162,12 @@ impl Board {
         let src = self.pile_mut(from);
         let moved = src.split_off(src.len() - count);
         let mut revealed = false;
-        if let PileId::Tableau(_) = from {
-            if let Some(top) = src.last_mut() {
-                if !top.face_up {
-                    top.face_up = true;
-                    revealed = true;
-                }
-            }
+        if let PileId::Tableau(_) = from
+            && let Some(top) = src.last_mut()
+            && !top.face_up
+        {
+            top.face_up = true;
+            revealed = true;
         }
         self.pile_mut(to).extend(moved);
         Some(MoveOutcome { from, to, count, revealed })
@@ -228,10 +227,9 @@ impl Board {
         if !self.can_pick_up(from, count) {
             return None;
         }
-        if count == 1 && !matches!(from, PileId::Foundation(_)) {
-            if let Some(to) = PileId::FOUNDATIONS.into_iter().find(|&to| self.can_move(from, 1, to)) {
-                return Some(to);
-            }
+        if count == 1 && !matches!(from, PileId::Foundation(_))
+            && let Some(to) = PileId::FOUNDATIONS.into_iter().find(|&to| self.can_move(from, 1, to)) {
+            return Some(to);
         }
         let start = match from {
             PileId::Tableau(i) => i + 1,
@@ -446,8 +444,7 @@ mod tests {
 
     #[test]
     fn draw_three_and_recycle() {
-        let mut b = Board::default();
-        b.stock = (1..=5).map(|r| Card::new(r, Clubs)).collect();
+        let mut b = Board { stock: (1..=5).map(|r| Card::new(r, Clubs)).collect(), ..Board::default() };
         assert_eq!(b.draw(DrawMode::Three), DrawOutcome::Drew(3));
         assert_eq!(b.waste.iter().map(|c| c.rank).collect::<Vec<_>>(), vec![5, 4, 3]);
         assert_eq!(b.draw(DrawMode::Three), DrawOutcome::Drew(2));
@@ -461,8 +458,7 @@ mod tests {
 
     #[test]
     fn best_target_prefers_foundation_then_built_pile() {
-        let mut b = Board::default();
-        b.waste = vec![c(1, Spades)];
+        let mut b = Board { waste: vec![c(1, Spades)], ..Board::default() };
         assert_eq!(b.best_target(PileId::Waste, 1), Some(PileId::Foundation(0)));
 
         b.waste = vec![c(12, Hearts)];

@@ -6,8 +6,7 @@ mod pyramid_view;
 mod spider_view;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
@@ -26,6 +25,7 @@ use crate::celebrate::{BlastSetup, Celebration, Setup, Style, Throw};
 use crate::game::{Board, DrawMode, Game, PileId};
 use crate::freecell;
 use crate::help::{self, MenuCommand};
+use crate::job::Job;
 use crate::kind::GameKind;
 use crate::pyramid;
 use crate::rage::{self as rage_fx, Crack, Style as RageStyle};
@@ -211,36 +211,6 @@ fn fit_card_width(chosen: f32, area: Rect) -> f32 {
     if widest.is_finite() && widest > 0.0 { chosen.min(widest).max(1.0) } else { chosen }
 }
 
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-
-    #[test]
-    fn rage_tint_builds_then_drains_before_the_animation() {
-        assert_eq!(rage_tint(-RAGE_WINDUP), 0.0, "starts clear");
-        let peak = rage_tint(-RAGE_TINT_FADE - 0.01);
-        assert!(peak > 0.8, "nearly full red just before the fade: {peak}");
-        assert!(rage_tint(-RAGE_TINT_FADE / 2.0) < peak, "fading");
-        assert!(rage_tint(-0.001) < 0.02, "gone as the animation starts");
-        assert_eq!(rage_tint(0.0), 0.0);
-        assert_eq!(rage_tint(2.0), 0.0);
-        let early = rage_tint(-RAGE_WINDUP + 0.2);
-        assert!(early > 0.0 && early < peak, "building: {early}");
-    }
-
-    #[test]
-    fn cards_shrink_to_fit_but_never_grow() {
-        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 600.0));
-        let w = fit_card_width(150.0, narrow);
-        assert!(w < 150.0);
-        let layout = Layout::new(narrow, 150.0, &Board::deal(1), DrawMode::One);
-        let last = layout.slot(PileId::Tableau(6));
-        assert!(last.right() <= narrow.right(), "seventh column {last:?} spills out of {narrow:?}");
-        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(3000.0, 600.0));
-        assert_eq!(fit_card_width(150.0, wide), 150.0);
-    }
-}
-
 /// Where everything sits on screen for a given board and card size.
 struct Layout {
     w: f32,
@@ -357,20 +327,27 @@ impl Layout {
     /// The area a dragged run has to overlap to land on `pile`.
     fn drop_rect(&self, board: &Board, pile: PileId) -> Rect {
         let slot = self.slot(pile);
-        if let PileId::Tableau(_) = pile {
-            if let Some(last) = self.placed(board).iter().rev().find(|pl| pl.pile == pile) {
-                return slot.union(last.rect);
-            }
+        if let PileId::Tableau(_) = pile
+            && let Some(last) = self.placed(board).iter().rev().find(|pl| pl.pile == pile) {
+            return slot.union(last.rect);
         }
         slot
     }
 }
 
+/// A picture being read and decoded off the UI thread.
+struct PictureJob {
+    path: std::path::PathBuf,
+    /// Just chosen by the player (keep a copy and switch to it), rather than
+    /// the table picture already in the settings folder.
+    chosen: bool,
+    job: Job<Result<(picture::Picture, Vec<u8>), String>>,
+}
+
 /// A solver search running in the background for a hint.
 struct HintJob {
     board: Board,
-    rx: mpsc::Receiver<solver::Report>,
-    cancel: Arc<AtomicBool>,
+    job: Job<solver::Report>,
 }
 
 struct ShownHint {
@@ -398,7 +375,7 @@ struct Rage {
     /// The cards have been thrown (they are no longer drawn on the table).
     launched: bool,
     /// What became of the game, worked out in the background.
-    rx: Option<mpsc::Receiver<Fate>>,
+    rx: Option<Job<Fate>>,
     fate: Option<Fate>,
 }
 
@@ -532,13 +509,13 @@ pub struct SolitaireApp {
     midgame_rolled: bool,
     /// The check and the move count it was for (moves only ever go up, so
     /// the count identifies the position).
-    midgame_job: Option<(mpsc::Receiver<Verdict>, u32)>,
+    midgame_job: Option<(Job<Verdict>, u32)>,
     /// A short message over the bottom of the table, and when it appeared.
     notice: Option<(String, Instant)>,
     /// Background verdict on the game just abandoned (for the notice).
-    last_game: Option<mpsc::Receiver<Fate>>,
+    last_game: Option<Job<Fate>>,
     /// Background answer to "Am I stuck?".
-    stuck_job: Option<mpsc::Receiver<Verdict>>,
+    stuck_job: Option<Job<Verdict>>,
     /// `BETTER_SOLITAIRE_DEMO=rage`: rage quit once the deal has landed.
     demo_rage: bool,
     /// `BETTER_SOLITAIRE_DEMO=abandon`: play a few moves, then start over.
@@ -556,9 +533,17 @@ pub struct SolitaireApp {
     /// The loaded picture: its path, texture and size in pixels.
     picture_tex: Option<(std::path::PathBuf, TextureHandle, Vec2)>,
     picture_error: Option<String>,
+    /// A picture being read and decoded in the background.
+    picture_job: Option<PictureJob>,
+    /// The table picture that couldn't be loaded this session: shown as the
+    /// default table without trying again every frame, but kept in the
+    /// settings in case the trouble passes.
+    picture_failed: Option<std::path::PathBuf>,
     /// Where settings are kept; None for demo runs, which must never
     /// overwrite the player's settings.
     settings_dir: Option<std::path::PathBuf>,
+    /// The settings file is there but couldn't be read: don't save over it.
+    settings_unreadable: bool,
     saved: Settings,
     save_due: Option<Instant>,
     bg_textures: HashMap<Background, TextureHandle>,
@@ -786,9 +771,30 @@ impl SolitaireApp {
         // Demo runs leave the real settings and records alone, unless a
         // folder is given explicitly with BETTER_SOLITAIRE_CONFIG_DIR.
         let explicit_dir = std::env::var_os("BETTER_SOLITAIRE_CONFIG_DIR").is_some();
-        let settings_dir = if demo.is_empty() || explicit_dir { settings::config_dir() } else { None };
-        let records = settings_dir.as_deref().map(records::load).unwrap_or_default();
-        let saved = settings_dir.as_deref().map(settings::load).unwrap_or_default();
+        let settings_dir = if demo.is_empty() || explicit_dir { settings::config_dir(dev) } else { None };
+        // A file that's there but can't be read is left alone: no saving
+        // over it, and the player is told.
+        let mut problems = Vec::new();
+        let records = match settings_dir.as_deref().map(records::load).transpose() {
+            Ok(r) => r.unwrap_or_default(),
+            Err(e) => {
+                eprintln!("could not read records: {e}");
+                problems.push("records");
+                Records::default()
+            }
+        };
+        let (mut saved, settings_unreadable) = match settings_dir.as_deref().map(settings::load).transpose() {
+            Ok(s) => (s.unwrap_or_default(), false),
+            Err(e) => {
+                eprintln!("could not read settings: {e}");
+                problems.push("settings");
+                (Settings::default(), true)
+            }
+        };
+        saved.picture = saved.picture.map(|p| settings::picture_from_file(settings_dir.as_deref(), &p));
+        let store_warning = (!problems.is_empty()).then(|| {
+            format!("Couldn't read your saved {}; they won't be saved over this time.", problems.join(" or "))
+        });
         let draw_mode = saved.draw_mode;
         let difficulty = saved.difficulty;
         let kind = saved.game;
@@ -911,7 +917,7 @@ impl SolitaireApp {
             midgame_trash: saved.midgame_trash,
             midgame_rolled: false,
             midgame_job: None,
-            notice: None,
+            notice: store_warning.map(|w| (w, Instant::now())),
             last_game: None,
             stuck_job: None,
             demo_rage: demo.starts_with("rage"),
@@ -926,10 +932,13 @@ impl SolitaireApp {
             picture_mode: saved.picture_mode,
             picture_tex: None,
             picture_error: None,
+            picture_job: None,
+            picture_failed: None,
             bg_textures: HashMap::new(),
             deck: saved.deck,
             back: saved.back,
             settings_dir,
+            settings_unreadable,
             saved,
             save_due: None,
             #[cfg(target_os = "macos")]
@@ -1046,7 +1055,7 @@ impl SolitaireApp {
             deal: self.deal_choice,
             deal_bag: self.deal_bag.clone(),
             deal_last: self.deal_last,
-            picture: self.picture.clone(),
+            picture: self.picture.as_deref().map(|p| settings::picture_for_file(self.settings_dir.as_deref(), p)),
             picture_mode: self.picture_mode,
         }
     }
@@ -1069,10 +1078,9 @@ impl SolitaireApp {
     }
 
     fn save_now(&mut self, current: Settings) {
-        if let Some(dir) = &self.settings_dir {
-            if let Err(e) = settings::save(dir, &current) {
-                eprintln!("could not save settings to {}: {e}", dir.display());
-            }
+        if let Some(dir) = self.settings_dir.as_ref().filter(|_| !self.settings_unreadable)
+            && let Err(e) = settings::save(dir, &current) {
+            eprintln!("could not save settings to {}: {e}", dir.display());
         }
         self.saved = current;
         self.save_due = None;
@@ -1088,45 +1096,32 @@ impl SolitaireApp {
 
     /// Starts working out, in the background, what became of the current
     /// game (see `solver::fate`).
-    fn judge_game(&self) -> mpsc::Receiver<Fate> {
-        let (tx, rx) = mpsc::channel();
+    fn judge_game(&self) -> Job<Fate> {
         if self.playing == GameKind::Pyramid {
             let line = self.pyr.line();
             // Banked deals are already proven winnable.
             let dealt_winnable = self.game_difficulty != Difficulty::Classic
                 && !self.game_surprise
                 && line[0] == pyramid::Board::deal(self.pyr.seed);
-            std::thread::spawn(move || {
-                let _ = tx.send(pyramid::fate(&line, dealt_winnable, None));
-            });
-            return rx;
+            return Job::spawn(move |cancel| pyramid::fate(&line, dealt_winnable, Some(cancel)));
         }
         if self.playing == GameKind::Spider {
             let line = self.sp.line();
             let dealt_winnable =
                 self.game_difficulty != Difficulty::Classic && line[0] == spider::Board::deal(self.sp.seed, self.sp.suits);
-            std::thread::spawn(move || {
-                let _ = tx.send(spider::fate(&line, dealt_winnable, None));
-            });
-            return rx;
+            return Job::spawn(move |cancel| spider::fate(&line, dealt_winnable, Some(cancel)));
         }
         if self.playing == GameKind::FreeCell {
             let line = self.fc.line();
             let dealt_winnable = self.game_difficulty != Difficulty::Classic && line[0] == freecell::Game::new(self.fc.seed).board;
-            std::thread::spawn(move || {
-                let _ = tx.send(freecell::fate(&line, dealt_winnable, None));
-            });
-            return rx;
+            return Job::spawn(move |cancel| freecell::fate(&line, dealt_winnable, Some(cancel)));
         }
         let line = self.game.line();
         let mode = self.game.draw_mode;
         // Banked deals are already proven winnable.
         let dealt_winnable =
             self.game_difficulty != Difficulty::Classic && !self.game_surprise && line[0] == Board::deal(self.game.seed);
-        std::thread::spawn(move || {
-            let _ = tx.send(solver::fate(&line, mode, dealt_winnable, 2_000_000, None));
-        });
-        rx
+        Job::spawn(move |cancel| solver::fate(&line, mode, dealt_winnable, 2_000_000, Some(cancel)))
     }
 
     fn show_notice(&mut self, text: impl Into<String>) {
@@ -1140,52 +1135,41 @@ impl SolitaireApp {
 
     /// Works out in the background whether the game on the table can still
     /// be won.
-    fn check_winnable(&self, budget: u64) -> mpsc::Receiver<Verdict> {
-        let (tx, rx) = mpsc::channel();
+    fn check_winnable(&self, budget: u64) -> Job<Verdict> {
         match self.playing {
             GameKind::Klondike => {
                 let (board, mode) = (self.game.board.clone(), self.game.draw_mode);
-                std::thread::spawn(move || {
-                    let _ = tx.send(solver::solve(&board, mode, budget, None).verdict);
-                });
+                Job::spawn(move |cancel| solver::solve(&board, mode, budget, Some(cancel)).verdict)
             }
             GameKind::Pyramid => {
                 let board = self.pyr.board.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(pyramid::solve(&board, budget, None).verdict);
-                });
+                Job::spawn(move |cancel| pyramid::solve(&board, budget, Some(cancel)).verdict)
             }
             GameKind::Spider => {
                 let board = self.sp.board.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(spider::solve(&board, spider::BUDGET, None).verdict);
-                });
+                Job::spawn(move |cancel| spider::solve(&board, spider::BUDGET, Some(cancel)).verdict)
             }
             GameKind::FreeCell => {
                 // FreeCell positions are bigger: a tenth of the budget is
                 // plenty and keeps it quick.
                 let board = self.fc.board.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(freecell::solve(&board, (budget / 10).max(freecell::BUDGET), None).verdict);
-                });
+                Job::spawn(move |cancel| freecell::solve(&board, (budget / 10).max(freecell::BUDGET), Some(cancel)).verdict)
             }
         }
-        rx
     }
 
     fn ask_stuck(&mut self) {
         if !self.stuck_unlocked() || self.stuck_job.is_some() || self.rage.is_some() || self.won() {
             return;
         }
-        let rx = self.check_winnable(2_000_000);
-        self.stuck_job = Some(rx);
+        self.stuck_job = Some(self.check_winnable(2_000_000));
         self.show_notice("Checking...");
     }
 
     /// Picks up background answers: "Am I stuck?" and the last game's fate.
     fn poll_verdicts(&mut self, ctx: &egui::Context) {
-        if let Some(rx) = &self.stuck_job {
-            match rx.try_recv() {
+        if let Some(job) = &self.stuck_job {
+            match job.try_recv() {
                 Ok(v) => {
                     self.stuck_job = None;
                     self.show_notice(match v {
@@ -1198,8 +1182,8 @@ impl SolitaireApp {
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             }
         }
-        if let Some(rx) = &self.last_game {
-            match rx.try_recv() {
+        if let Some(job) = &self.last_game {
+            match job.try_recv() {
                 Ok(fate) => {
                     self.last_game = None;
                     self.show_notice(match fate {
@@ -1220,20 +1204,28 @@ impl SolitaireApp {
         }
     }
 
-    fn save_records(&self) {
+    /// Changes the records, on disk as well (re-read first, so another
+    /// running copy's games aren't undone). If they can't be saved, the
+    /// change still shows for this session.
+    fn change_records<R>(&mut self, f: impl Fn(&mut Records) -> R) -> R {
         if let Some(dir) = &self.settings_dir {
-            if let Err(e) = records::save(dir, &self.records) {
-                eprintln!("could not save records to {}: {e}", dir.display());
+            match records::update(dir, &f) {
+                Ok((saved, out)) => {
+                    self.records = saved;
+                    return out;
+                }
+                Err(e) => eprintln!("could not save records to {}: {e}", dir.display()),
             }
         }
+        f(&mut self.records)
     }
 
     /// A game given up on counts against the streak (surprise deals, which
     /// can't be won, don't count at all).
     fn record_loss(&mut self) {
         if self.moves() > 0 && !self.game_surprise && !self.won() {
-            self.records.record_loss(self.record_mode(), self.game_difficulty);
-            self.save_records();
+            let (mode, level) = (self.record_mode(), self.game_difficulty);
+            self.change_records(|r| r.record_loss(mode, level));
         }
     }
 
@@ -1243,8 +1235,8 @@ impl SolitaireApp {
         }
         let secs = self.timer.elapsed().as_secs();
         let score = scoring::display_score(self.play_points(), secs, true);
-        self.win_records = self.records.record_win(self.record_mode(), self.game_difficulty, secs, self.moves(), score);
-        self.save_records();
+        let (mode, level, moves) = (self.record_mode(), self.game_difficulty, self.moves());
+        self.win_records = self.change_records(|r| r.record_win(mode, level, secs, moves, score));
     }
 
     fn new_game(&mut self) {
@@ -1314,9 +1306,8 @@ impl SolitaireApp {
     }
 
     fn clear_hint(&mut self) {
-        if let Some(job) = self.hint_job.take() {
-            job.cancel.store(true, Ordering::Relaxed);
-        }
+        // Dropping a job stops its search.
+        self.hint_job = None;
         self.cancel_pyr_hint();
         self.cancel_fc_hint();
         self.cancel_sp_hint();
@@ -1352,13 +1343,9 @@ impl SolitaireApp {
         }
         let board = self.game.board.clone();
         let mode = self.game.draw_mode;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = mpsc::channel();
-        let (b, c) = (board.clone(), cancel.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(solver::solve_for_hint(&b, mode, HINT_BUDGET, Some(&c)));
-        });
-        self.hint_job = Some(HintJob { board, rx, cancel });
+        let b = board.clone();
+        let job = Job::spawn(move |cancel| solver::solve_for_hint(&b, mode, HINT_BUDGET, Some(cancel)));
+        self.hint_job = Some(HintJob { board, job });
         self.hint = None;
         self.hint_note = Some("Thinking...".into());
     }
@@ -1389,7 +1376,7 @@ impl SolitaireApp {
 
     fn poll_hint(&mut self, ctx: &egui::Context) {
         let Some(job) = &self.hint_job else { return };
-        let report = match job.rx.try_recv() {
+        let report = match job.job.try_recv() {
             Ok(report) => report,
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(Duration::from_millis(50));
@@ -1564,10 +1551,9 @@ impl SolitaireApp {
         if deal {
             self.force_real = reason == TrashReason::Surprise;
             self.new_game();
-        } else if shake {
-            if let Some((can, _)) = &mut self.trash {
-                can.shake();
-            }
+        } else if shake
+            && let Some((can, _)) = &mut self.trash {
+            can.shake();
         }
     }
 
@@ -1577,10 +1563,9 @@ impl SolitaireApp {
         let board = &self.game.board;
         for pl in layout.placed(board) {
             let k = key(board.pile(pl.pile)[pl.idx]);
-            if let Some(old) = before.get(&k) {
-                if old.min.distance(pl.rect.min) > 0.5 {
-                    self.tweens.start(k, *old, dur, Duration::ZERO);
-                }
+            if let Some(old) = before.get(&k)
+                && old.min.distance(pl.rect.min) > 0.5 {
+                self.tweens.start(k, *old, dur, Duration::ZERO);
             }
         }
     }
@@ -2157,10 +2142,9 @@ impl SolitaireApp {
     /// in the air it is drawn with them instead (see `show_celebration`), so
     /// it stays in front of them.
     fn paint_rage_limb(&self, painter: &egui::Painter) {
-        if self.celebration.is_none() {
-            if let Some(rage) = &self.rage {
-                paint_limb(rage, self.board_area, self.card_w_now(), painter, Vec2::ZERO);
-            }
+        if self.celebration.is_none()
+            && let Some(rage) = &self.rage {
+            paint_limb(rage, self.board_area, self.card_w_now(), painter, Vec2::ZERO);
         }
     }
 
@@ -2518,67 +2502,59 @@ impl SolitaireApp {
             // Hands off while the cards are still coming in.
         } else if self.rage.is_none() && self.playing == GameKind::Spider {
             let layout = self.sp_layout();
-            if response.drag_started() {
-                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
-                    self.sp_begin_drag(&layout, p);
-                }
+            if response.drag_started()
+                && let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                self.sp_begin_drag(&layout, p);
             }
             if response.drag_stopped() {
                 if let (Some((from, idx, grab)), Some(p)) = (self.sp_drag.take(), pointer) {
                     self.sp_drop(&layout, from, idx, grab, p);
                 }
-            } else if response.clicked() {
-                if let Some(p) = response.interact_pointer_pos() {
-                    self.sp_click(&layout, p);
-                }
+            } else if response.clicked()
+                && let Some(p) = response.interact_pointer_pos() {
+                self.sp_click(&layout, p);
             }
         } else if self.rage.is_none() && self.playing == GameKind::FreeCell {
             let layout = self.fc_layout();
-            if response.drag_started() {
-                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
-                    self.fc_begin_drag(&layout, p);
-                }
+            if response.drag_started()
+                && let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                self.fc_begin_drag(&layout, p);
             }
             if response.drag_stopped() {
                 if let (Some((from, count, grab)), Some(p)) = (self.fc_drag.take(), pointer) {
                     self.fc_drop(&layout, from, count, grab, p);
                 }
-            } else if response.clicked() {
-                if let Some(p) = response.interact_pointer_pos() {
-                    self.fc_click(&layout, p);
-                }
+            } else if response.clicked()
+                && let Some(p) = response.interact_pointer_pos() {
+                self.fc_click(&layout, p);
             }
         } else if self.rage.is_none() && self.playing == GameKind::Pyramid {
             let layout = self.pyr_layout();
-            if response.drag_started() {
-                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
-                    self.pyr_begin_drag(&layout, p);
-                }
+            if response.drag_started()
+                && let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                self.pyr_begin_drag(&layout, p);
             }
             if response.drag_stopped() {
                 if let (Some((spot, grab)), Some(p)) = (self.pyr_drag.take(), pointer) {
                     self.pyr_drop(&layout, spot, grab, p);
                 }
-            } else if response.clicked() {
-                if let Some(p) = response.interact_pointer_pos() {
-                    self.pyr_click(&layout, p);
-                }
+            } else if response.clicked()
+                && let Some(p) = response.interact_pointer_pos() {
+                self.pyr_click(&layout, p);
             }
         } else if self.rage.is_none() {
             let layout = self.layout();
-            if response.drag_started() {
-                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
-                    self.begin_drag(&layout, p);
-                }
+            if response.drag_started()
+                && let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                self.begin_drag(&layout, p);
             }
             if response.drag_stopped() {
                 if let (Some(drag), Some(p)) = (self.drag.take(), pointer) {
                     self.drop_drag(&layout, drag, p);
                 }
-            } else if response.clicked() {
-                if let Some(p) = response.interact_pointer_pos() {
-                    self.click(&layout, p);
-                }
+            } else if response.clicked()
+                && let Some(p) = response.interact_pointer_pos() {
+                self.click(&layout, p);
             }
         }
 
@@ -2680,10 +2656,9 @@ impl SolitaireApp {
             if dragging.is_some_and(|(from, first)| pl.pile == from && pl.idx >= first) {
                 continue;
             }
-            if let (Some(c), PileId::Foundation(f)) = (&self.celebration, pl.pile) {
-                if pl.idx + c.sim.launched_from(f) >= board.pile(pl.pile).len() {
-                    continue;
-                }
+            if let (Some(c), PileId::Foundation(f)) = (&self.celebration, pl.pile)
+                && pl.idx + c.sim.launched_from(f) >= board.pile(pl.pile).len() {
+                continue;
             }
             let card = board.pile(pl.pile)[pl.idx];
             if self.deal.as_ref().is_some_and(|d| d.hides(key(card))) {
@@ -2917,27 +2892,63 @@ impl SolitaireApp {
             .id()
     }
 
-    /// Covers `area` with the table background, one texel per screen pixel.
-    /// Uses a picture as the table: copies it next to the settings (so the
-    /// original can move), checks it loads, and switches to it.
+    /// Uses a picture as the table: reads and checks it in the background
+    /// (see `poll_picture`), then keeps a copy next to the settings (so the
+    /// original can move) and switches to it.
     fn set_picture(&mut self, src: &std::path::Path) {
-        if let Err(e) = picture::load(src) {
-            self.picture_error = Some(e);
-            return;
-        }
-        let path = match &self.settings_dir {
-            Some(dir) => match picture::import(src, dir) {
-                Ok(p) => p,
-                Err(e) => {
-                    self.picture_error = Some(format!("Couldn't copy the picture: {e}"));
-                    return;
-                }
-            },
-            None => src.to_path_buf(), // Demo runs leave the settings folder alone.
-        };
-        self.picture = Some(path);
-        self.picture_tex = None;
         self.picture_error = None;
+        self.start_picture_job(src.to_path_buf(), true);
+    }
+
+    fn start_picture_job(&mut self, path: std::path::PathBuf, chosen: bool) {
+        let p = path.clone();
+        self.picture_job = Some(PictureJob { path, chosen, job: Job::spawn(move |_| picture::load(&p)) });
+    }
+
+    /// Picks up a picture read in the background.
+    fn poll_picture(&mut self, ctx: &egui::Context) {
+        let Some(pj) = &self.picture_job else { return };
+        let result = match pj.job.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => Err(format!("Couldn't read {}.", pj.path.display())),
+        };
+        let PictureJob { path, chosen, .. } = self.picture_job.take().expect("checked above");
+        let (pic, bytes) = match result {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                self.picture_error = Some(e);
+                if !chosen {
+                    // Show the default table, but keep the setting.
+                    self.picture_failed = Some(path);
+                }
+                return;
+            }
+        };
+        let path = if !chosen {
+            path
+        } else {
+            match &self.settings_dir {
+                Some(dir) => match picture::import(&path, &bytes, dir) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.picture_error = Some(format!("Couldn't copy the picture: {e}"));
+                        return;
+                    }
+                },
+                None => path, // Demo runs leave the settings folder alone.
+            }
+        };
+        let image = egui::ColorImage::from_rgba_unmultiplied(pic.size, &pic.rgba);
+        let options = TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
+        let tex = ctx.load_texture("table-picture", image, options);
+        self.picture_tex = Some((path.clone(), tex, vec2(pic.size[0] as f32, pic.size[1] as f32)));
+        self.picture_failed = None;
+        self.picture_error = None;
+        self.picture = Some(path);
         self.table = Table::Picture;
     }
 
@@ -2948,25 +2959,16 @@ impl SolitaireApp {
         }
     }
 
-    /// The player's picture as a texture, loaded on first use.
-    fn picture_texture(&mut self, ctx: &egui::Context) -> Option<(egui::TextureId, Vec2)> {
+    /// The player's picture as a texture. The first time, it is loaded in
+    /// the background; until then (or if it can't be) the default table
+    /// shows.
+    fn picture_texture(&mut self) -> Option<(egui::TextureId, Vec2)> {
         let path = self.picture.clone()?;
         if self.picture_tex.as_ref().is_none_or(|(p, _, _)| *p != path) {
-            match picture::load(&path) {
-                Ok(pic) => {
-                    let image = egui::ColorImage::from_rgba_unmultiplied(pic.size, &pic.rgba);
-                    let options = TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..TextureOptions::LINEAR };
-                    let tex = ctx.load_texture("table-picture", image, options);
-                    self.picture_tex = Some((path, tex, vec2(pic.size[0] as f32, pic.size[1] as f32)));
-                }
-                Err(e) => {
-                    // Fall back to the default table rather than a blank one.
-                    self.picture_error = Some(e);
-                    self.picture = None;
-                    self.table = Settings::default().table;
-                    return None;
-                }
+            if self.picture_job.is_none() && self.picture_failed.as_ref() != Some(&path) {
+                self.start_picture_job(path, false);
             }
+            return None;
         }
         self.picture_tex.as_ref().map(|(_, t, size)| (t.id(), *size))
     }
@@ -2976,14 +2978,13 @@ impl SolitaireApp {
         // so no edge shows).
         let shake = self.shake();
         let cloth = if shake == Vec2::ZERO { area } else { area.expand(24.0).translate(shake) };
-        if self.table == Table::Picture {
-            if let Some((tex, px_size)) = self.picture_texture(ctx) {
-                let uv = picture::uv_for(self.picture_mode, cloth.size(), px_size / ctx.pixels_per_point());
-                let mut mesh = egui::epaint::Mesh::with_texture(tex);
-                mesh.add_rect_with_uv(cloth, uv, Color32::WHITE);
-                painter.add(egui::Shape::mesh(mesh));
-                return;
-            }
+        if self.table == Table::Picture
+            && let Some((tex, px_size)) = self.picture_texture() {
+            let uv = picture::uv_for(self.picture_mode, cloth.size(), px_size / ctx.pixels_per_point());
+            let mut mesh = egui::epaint::Mesh::with_texture(tex);
+            mesh.add_rect_with_uv(cloth, uv, Color32::WHITE);
+            painter.add(egui::Shape::mesh(mesh));
+            return;
         }
         let bg = match self.table {
             Table::Builtin(bg) => bg,
@@ -3082,7 +3083,7 @@ impl SolitaireApp {
                 }
             }
             // The player's own picture, once there is one.
-            let own = if self.picture.is_some() { self.picture_texture(&ctx) } else { None };
+            let own = if self.picture.is_some() { self.picture_texture() } else { None };
             if let Some((id, px_size)) = own {
                 let size = vec2(84.0, 56.0);
                 let swatch = egui::Image::new((id, size))
@@ -3116,6 +3117,9 @@ impl SolitaireApp {
                 PictureMode::Fill => "Fills the table keeping the picture's shape; the edges may be cropped.",
                 PictureMode::Tile => "Repeats the picture at its own size.",
             });
+        }
+        if self.picture_job.as_ref().is_some_and(|j| j.chosen) {
+            ui.label("Loading the picture...");
         }
         if let Some(err) = &self.picture_error {
             ui.colored_label(RAGE_RED, err);
@@ -3210,8 +3214,7 @@ impl SolitaireApp {
             ui.horizontal(|ui| {
                 ui.colored_label(RAGE_RED, "Erase every record, for every game?");
                 if ui.button("Erase").clicked() {
-                    self.records.reset();
-                    self.save_records();
+                    self.change_records(Records::reset);
                     self.confirm_reset = false;
                 }
                 if ui.button("Keep them").clicked() {
@@ -3331,6 +3334,7 @@ impl eframe::App for SolitaireApp {
             self.picture_error = Some("That isn't a picture this game can show.".into());
             self.show_appearance = true;
         }
+        self.poll_picture(ctx);
         self.autosave(ctx);
         if self.demo_hint && self.board_area.is_positive() {
             self.demo_hint = false;
@@ -3464,5 +3468,35 @@ impl eframe::App for SolitaireApp {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(&ctx, help::about_ui);
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn rage_tint_builds_then_drains_before_the_animation() {
+        assert_eq!(rage_tint(-RAGE_WINDUP), 0.0, "starts clear");
+        let peak = rage_tint(-RAGE_TINT_FADE - 0.01);
+        assert!(peak > 0.8, "nearly full red just before the fade: {peak}");
+        assert!(rage_tint(-RAGE_TINT_FADE / 2.0) < peak, "fading");
+        assert!(rage_tint(-0.001) < 0.02, "gone as the animation starts");
+        assert_eq!(rage_tint(0.0), 0.0);
+        assert_eq!(rage_tint(2.0), 0.0);
+        let early = rage_tint(-RAGE_WINDUP + 0.2);
+        assert!(early > 0.0 && early < peak, "building: {early}");
+    }
+
+    #[test]
+    fn cards_shrink_to_fit_but_never_grow() {
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 600.0));
+        let w = fit_card_width(150.0, narrow);
+        assert!(w < 150.0);
+        let layout = Layout::new(narrow, 150.0, &Board::deal(1), DrawMode::One);
+        let last = layout.slot(PileId::Tableau(6));
+        assert!(last.right() <= narrow.right(), "seventh column {last:?} spills out of {narrow:?}");
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(3000.0, 600.0));
+        assert_eq!(fit_card_width(150.0, wide), 150.0);
     }
 }

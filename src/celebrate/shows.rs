@@ -725,7 +725,7 @@ fn house_levels(n: usize) -> usize {
 /// Cards for a house `levels` high: two leaning cards per pair, the pairs
 /// shrinking by one a level, and flat cards laid between pairs.
 fn house_need(levels: usize) -> usize {
-    (1..=levels).map(|p| 2 * p).sum::<usize>() + (1..levels).map(|p| p).sum::<usize>()
+    (1..=levels).map(|p| 2 * p).sum::<usize>() + (1..levels).sum::<usize>()
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! settings folder. Unknown keys and bad values are ignored (falling back to
 //! defaults), so an old or hand-edited file can never stop the game starting.
 
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::art::{Back, Deck};
@@ -12,6 +13,9 @@ use crate::game::DrawMode;
 use crate::kind::GameKind;
 use crate::rage::Style as RageStyle;
 use crate::spider::Suits;
+use crate::store;
+
+const FILE: &str = "settings.txt";
 
 /// How a custom picture covers the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +70,9 @@ pub struct Settings {
     pub deck: Deck,
     pub back: Back,
     pub table: Table,
-    /// The player's picture, copied into the settings folder.
+    /// The player's picture, copied into the settings folder. In the file it
+    /// is just the name within that folder (see `picture_from_file`), so the
+    /// folder can move.
     pub picture: Option<PathBuf>,
     pub picture_mode: PictureMode,
 }
@@ -199,17 +205,15 @@ impl Settings {
                     _ => {}
                 },
                 "card_width" => {
-                    if let Ok(v) = value.parse::<f32>() {
-                        if v.is_finite() {
-                            s.card_w = v.clamp(30.0, 400.0);
-                        }
+                    if let Ok(v) = value.parse::<f32>()
+                        && v.is_finite() {
+                        s.card_w = v.clamp(30.0, 400.0);
                     }
                 }
                 "animation_ms" => {
-                    if let Ok(v) = value.parse::<f32>() {
-                        if v.is_finite() {
-                            s.anim_ms = v.clamp(0.0, 2000.0);
-                        }
+                    if let Ok(v) = value.parse::<f32>()
+                        && v.is_finite() {
+                        s.anim_ms = v.clamp(0.0, 2000.0);
                     }
                 }
                 "celebrate_outside" => {
@@ -258,15 +262,40 @@ impl Settings {
     }
 }
 
-/// Where settings (and the player's picture) live:
+/// Where settings, records and the player's picture live:
 /// macOS `~/Library/Application Support/Better Solitaire`,
 /// Windows `%APPDATA%\Better Solitaire`,
 /// Linux `$XDG_CONFIG_HOME/better-solitaire` (or `~/.config/...`).
 /// `BETTER_SOLITAIRE_CONFIG_DIR` overrides it.
-pub fn config_dir() -> Option<PathBuf> {
+///
+/// A dev copy (`dev`) uses its own folder beside that one, "... Dev", so
+/// trying things out never touches the real records. The first time, it
+/// starts from a copy of the real settings (never the records).
+pub fn config_dir(dev: bool) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("BETTER_SOLITAIRE_CONFIG_DIR") {
         return Some(PathBuf::from(dir));
     }
+    let real = platform_dir()?;
+    if !dev {
+        return Some(real);
+    }
+    let dev_dir = dev_dir(&real)?;
+    if !dev_dir.join(FILE).exists()
+        && let Ok(store::Text::Read(text)) = store::read_text(&real, FILE) {
+        let _ = store::write_atomic(&dev_dir, FILE, text.as_bytes());
+    }
+    Some(dev_dir)
+}
+
+/// The dev copy's folder: the real one's name with " Dev" on the end (the
+/// same place `scripts/dev.sh` uses).
+fn dev_dir(real: &Path) -> Option<PathBuf> {
+    let mut name = real.file_name()?.to_os_string();
+    name.push(" Dev");
+    Some(real.with_file_name(name))
+}
+
+fn platform_dir() -> Option<PathBuf> {
     let home = || std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
         Some(home()?.join("Library/Application Support/Better Solitaire"))
@@ -278,19 +307,30 @@ pub fn config_dir() -> Option<PathBuf> {
     }
 }
 
-pub fn load(dir: &Path) -> Settings {
-    std::fs::read_to_string(dir.join("settings.txt"))
-        .map(|t| Settings::from_text(&t))
-        .unwrap_or_default()
+/// The settings kept in `dir` (defaults if there is no file). An error
+/// means the file is there but couldn't be read: it must be left alone.
+pub fn load(dir: &Path) -> io::Result<Settings> {
+    Ok(store::read_text(dir, FILE)?.into_text().map(|t| Settings::from_text(&t)).unwrap_or_default())
 }
 
-/// Writes to a temporary file and renames it over the old one, so a crash
-/// mid-write never leaves a half-written settings file.
-pub fn save(dir: &Path, settings: &Settings) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join("settings.txt.tmp");
-    std::fs::write(&tmp, settings.to_text())?;
-    std::fs::rename(tmp, dir.join("settings.txt"))
+/// Saves the settings in one step (see `store`).
+pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
+    store::with_lock(dir, || store::write_atomic(dir, FILE, settings.to_text().as_bytes()))
+}
+
+/// The picture path as the settings file has it, made whole: a bare name is
+/// in the settings folder (older files have the full path).
+pub fn picture_from_file(dir: Option<&Path>, stored: &Path) -> PathBuf {
+    match dir {
+        Some(dir) if stored.is_relative() => dir.join(stored),
+        _ => stored.to_path_buf(),
+    }
+}
+
+/// The picture path as the settings file should have it: just the name, if
+/// the picture is in the settings folder.
+pub fn picture_for_file(dir: Option<&Path>, actual: &Path) -> PathBuf {
+    dir.and_then(|d| actual.strip_prefix(d).ok()).map_or_else(|| actual.to_path_buf(), Path::to_path_buf)
 }
 
 #[cfg(test)]
@@ -357,10 +397,32 @@ mod tests {
     fn saves_and_loads_from_a_folder() {
         let dir = std::env::temp_dir().join(format!("bs-settings-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(load(&dir), Settings::default(), "missing file means defaults");
+        assert_eq!(load(&dir).unwrap(), Settings::default(), "missing file means defaults");
         save(&dir, &every_choice()).unwrap();
-        assert_eq!(load(&dir), every_choice());
-        assert!(!dir.join("settings.txt.tmp").exists());
+        assert_eq!(load(&dir).unwrap(), every_choice());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_picture_is_stored_by_name_within_the_folder() {
+        let dir = Path::new("/home/someone/settings");
+        let pic = dir.join("table-picture.png");
+        let stored = picture_for_file(Some(dir), &pic);
+        assert_eq!(stored, PathBuf::from("table-picture.png"));
+        assert_eq!(picture_from_file(Some(dir), &stored), pic);
+        // Older files have the full path; a demo run (no folder) keeps it too.
+        assert_eq!(picture_from_file(Some(dir), &pic), pic);
+        let elsewhere = PathBuf::from("/tmp/dog.jpg");
+        assert_eq!(picture_for_file(Some(dir), &elsewhere), elsewhere);
+        assert_eq!(picture_for_file(None, &pic), pic);
+    }
+
+    #[test]
+    fn the_dev_copy_has_its_own_folder_beside_the_real_one() {
+        let real = Path::new("/Users/someone/Library/Application Support/Better Solitaire");
+        assert_eq!(
+            dev_dir(real).unwrap(),
+            PathBuf::from("/Users/someone/Library/Application Support/Better Solitaire Dev")
+        );
     }
 }

@@ -10,6 +10,7 @@ mod difficulty;
 mod freecell;
 mod game;
 mod help;
+mod job;
 mod kind;
 mod picture;
 mod pyramid;
@@ -21,6 +22,7 @@ mod trash;
 mod settings;
 mod solver;
 mod spider;
+mod store;
 
 use eframe::egui;
 
