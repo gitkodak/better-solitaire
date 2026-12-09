@@ -4,6 +4,7 @@
 use eframe::egui::{self, RichText, text::LayoutJob, TextFormat, FontId};
 
 use crate::difficulty::Difficulty;
+use crate::celebrate::Style as CelebrateStyle;
 use crate::deal::Style as DealStyle;
 use crate::rage::Style as RageStyle;
 
@@ -51,6 +52,8 @@ pub enum MenuCommand {
     RageAs(RageStyle),
     /// Developer: deal a new game in this style.
     DealAs(DealStyle),
+    /// Developer: preview this win celebration.
+    CelebrateAs(CelebrateStyle),
     GameKlondike,
     GamePyramid,
     GameFreeCell,
@@ -111,6 +114,9 @@ impl MenuCommand {
         if let MenuCommand::DealAs(style) = self {
             return format!("deal_as_{}", style.id());
         }
+        if let MenuCommand::CelebrateAs(style) = self {
+            return format!("celebrate_as_{}", style.id());
+        }
         self.plain_id().to_owned()
     }
 
@@ -118,6 +124,7 @@ impl MenuCommand {
         match self {
             MenuCommand::RageAs(_) => "rage_as",
             MenuCommand::DealAs(_) => "deal_as",
+            MenuCommand::CelebrateAs(_) => "celebrate_as",
             MenuCommand::Help => "help",
             MenuCommand::About => "about",
             MenuCommand::Settings => "settings",
@@ -156,6 +163,9 @@ impl MenuCommand {
         if let Some(style) = id.strip_prefix("deal_as_") {
             return DealStyle::from_id(style).map(MenuCommand::DealAs);
         }
+        if let Some(style) = id.strip_prefix("celebrate_as_") {
+            return CelebrateStyle::from_id(style).map(MenuCommand::CelebrateAs);
+        }
         MenuCommand::ALL.into_iter().find(|c| c.plain_id() == id)
     }
 }
@@ -165,7 +175,7 @@ pub use native::NativeMenu;
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::{DealStyle, MenuCommand, RageStyle};
+    use super::{CelebrateStyle, DealStyle, MenuCommand, RageStyle};
     use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
     use crate::kind::GameKind;
@@ -310,6 +320,10 @@ mod native {
                 developer.append(&PredefinedMenuItem::separator()).ok()?;
                 for style in DealStyle::ALL {
                     developer.append(&item(C::DealAs(style), &format!("Deal: {}", style.name()), None)).ok()?;
+                }
+                developer.append(&PredefinedMenuItem::separator()).ok()?;
+                for style in CelebrateStyle::ALL {
+                    developer.append(&item(C::CelebrateAs(style), &format!("Celebrate: {}", style.name()), None)).ok()?;
                 }
                 // Just before Window and Help, where macOS expects them.
                 menu.insert(&developer, 3).ok()?;
@@ -487,7 +501,8 @@ mod tests {
         let every = MenuCommand::ALL
             .into_iter()
             .chain(RageStyle::ALL.into_iter().map(MenuCommand::RageAs))
-            .chain(DealStyle::ALL.into_iter().map(MenuCommand::DealAs));
+            .chain(DealStyle::ALL.into_iter().map(MenuCommand::DealAs))
+            .chain(CelebrateStyle::ALL.into_iter().map(MenuCommand::CelebrateAs));
         let mut ids = Vec::new();
         for c in every {
             assert_eq!(MenuCommand::from_id(&c.id()), Some(c));

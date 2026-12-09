@@ -43,10 +43,13 @@ pub enum Style {
     Stomp,
     /// A dog charges through, then lifts its leg on the table.
     Dog,
+    /// A firework tips over and skitters round the table, setting off the
+    /// others.
+    Misfire,
 }
 
 impl Style {
-    pub const ALL: [Style; 17] = [
+    pub const ALL: [Style; 18] = [
         Style::Punch,
         Style::Sweep,
         Style::Kick,
@@ -64,6 +67,7 @@ impl Style {
         Style::Burn,
         Style::Stomp,
         Style::Dog,
+        Style::Misfire,
     ];
 
     /// A word for the result box.
@@ -86,6 +90,7 @@ impl Style {
             Style::Burn => "Burned it all down.",
             Style::Stomp => "Stomped flat.",
             Style::Dog => "Good boy. Sort of.",
+            Style::Misfire => "That is not how fireworks work.",
         }
     }
 
@@ -109,6 +114,7 @@ impl Style {
             Style::Burn => "Burn It Down",
             Style::Stomp => "Giant Foot",
             Style::Dog => "Dog",
+            Style::Misfire => "Fireworks Gone Wrong",
         }
     }
 
@@ -132,6 +138,7 @@ impl Style {
             Style::Burn => "burn",
             Style::Stomp => "stomp",
             Style::Dog => "dog",
+            Style::Misfire => "misfire",
         }
     }
 
@@ -484,6 +491,8 @@ pub fn result_after(style: Style) -> f32 {
         Style::Nuke => NUKE_DROP + 2.4,
         Style::BlackHole => HOLE_END + 0.5,
         Style::Dog => DOG_DONE,
+        // Time to see the dud fizzing.
+        Style::Misfire => MISFIRE_LIT + MISFIRE_RUN + 1.3,
         _ => 0.0,
     }
 }
@@ -1454,6 +1463,150 @@ pub fn paint_dog(painter: &egui::Painter, area: Rect, card_w: f32, spot: Pos2, d
     true
 }
 
+// ---------------------------------------------------------------------
+// Fireworks gone wrong
+
+/// The fuse burns for MISFIRE_LIT, then the rocket skitters for MISFIRE_RUN
+/// and goes off.
+pub const MISFIRE_LIT: f32 = 0.8;
+pub const MISFIRE_RUN: f32 = 2.0;
+const MISFIRE_SPEED: f32 = 950.0;
+/// Path samples per second.
+const MISFIRE_RATE: f32 = 60.0;
+
+/// The rocket's path across the table from `start` (sampled MISFIRE_RATE
+/// times a second from MISFIRE_LIT), and the bangs along the way: where and
+/// when (the last one is its own).
+pub fn misfire_path(seed: u64, area: Rect, card_w: f32, start: Pos2) -> (Vec<Pos2>, Vec<(Pos2, f32)>) {
+    let mut rng = SplitMix64::new(seed);
+    let inner = area.shrink(card_w * 0.4);
+    let mut pos = start;
+    let mut dir = unit(&mut rng) * TAU;
+    let steps = (MISFIRE_RUN * MISFIRE_RATE) as usize;
+    let mut path = Vec::with_capacity(steps + 1);
+    for k in 0..=steps {
+        path.push(pos);
+        if k % 18 == 0 {
+            dir += (unit(&mut rng) - 0.5) * 2.4; // A swerve.
+        }
+        let mut next = pos + vec2(dir.cos(), dir.sin()) * MISFIRE_SPEED / MISFIRE_RATE;
+        // Bounce off the edges of the table.
+        if next.x < inner.left() || next.x > inner.right() {
+            dir = PI_F - dir;
+            next.x = next.x.clamp(inner.left(), inner.right());
+        }
+        if next.y < inner.top() || next.y > inner.bottom() {
+            dir = -dir;
+            next.y = next.y.clamp(inner.top(), inner.bottom());
+        }
+        pos = next;
+    }
+    let mut bangs: Vec<(Pos2, f32)> = (0..3)
+        .map(|_| {
+            let k = ((0.2 + 0.6 * unit(&mut rng)) * steps as f32) as usize;
+            // Another firework set off where it passes, a little to the side.
+            let off = vec2(unit(&mut rng) - 0.5, unit(&mut rng) - 0.5) * card_w * 1.5;
+            (path[k] + off, MISFIRE_LIT + k as f32 / MISFIRE_RATE)
+        })
+        .collect();
+    bangs.sort_by(|a, b| a.1.total_cmp(&b.1));
+    bangs.push((*path.last().expect("a path"), MISFIRE_LIT + MISFIRE_RUN));
+    (path, bangs)
+}
+
+/// Where the rocket is at `t`, and which way it points.
+fn misfire_at(path: &[Pos2], start: Pos2, t: f32) -> (Pos2, f32) {
+    if t < MISFIRE_LIT || path.len() < 2 {
+        return (start, -PI_F / 2.0);
+    }
+    let k = (((t - MISFIRE_LIT) * MISFIRE_RATE) as usize).min(path.len() - 2);
+    let d = path[k + 1] - path[k];
+    (path[k], d.y.atan2(d.x))
+}
+
+fn paint_firework(painter: &egui::Painter, at: Pos2, angle: f32, u: f32) {
+    let rot = Rot2::from_angle(angle);
+    let p = |x: f32, y: f32| at + rot * vec2(x * u, y * u);
+    // A red tube pointing along `angle`, a cone on the front, a stick behind.
+    painter.line_segment([p(-0.2, 0.0), p(-1.1, 0.0)], Stroke::new(2.5, Color32::from_rgb(170, 130, 80)));
+    painter.add(Shape::convex_polygon(vec![p(-0.25, -0.1), p(0.35, -0.1), p(0.35, 0.1), p(-0.25, 0.1)], Color32::from_rgb(210, 45, 45), Stroke::new(1.5, Color32::from_rgb(110, 20, 20))));
+    painter.add(Shape::convex_polygon(vec![p(0.35, -0.1), p(0.55, 0.0), p(0.35, 0.1)], Color32::from_rgb(240, 200, 60), Stroke::NONE));
+    painter.line_segment([p(0.0, -0.1), p(0.0, 0.1)], Stroke::new(2.0, Color32::from_rgb(250, 230, 120)));
+}
+
+/// The scorched track and the bang marks it leaves.
+pub fn paint_misfire_marks(painter: &egui::Painter, card_w: f32, path: &[Pos2], bangs: &[(Pos2, f32)], shift: Vec2, t: f32) {
+    if t > MISFIRE_LIT && !path.is_empty() {
+        let k = (((t - MISFIRE_LIT) * MISFIRE_RATE) as usize).min(path.len() - 1);
+        let track: Vec<Pos2> = path[..=k].iter().map(|p| *p + shift).collect();
+        painter.add(Shape::line(track, Stroke::new(card_w * 0.08, Color32::from_black_alpha(90))));
+    }
+    for &(p, at) in bangs {
+        let s = t - at;
+        if s >= 0.0 {
+            for r in 0..4 {
+                painter.circle_filled(p + shift, card_w * (0.9 - 0.18 * r as f32) * smoothstep(s / 0.2), Color32::from_black_alpha(35 + 25 * r as u8));
+            }
+        }
+    }
+}
+
+/// The rocket (fuse, run, bang), the bangs it sets off, and the dud left
+/// fizzing.
+pub fn paint_misfire(painter: &egui::Painter, card_w: f32, path: &[Pos2], bangs: &[(Pos2, f32)], start: Pos2, shift: Vec2, t: f32) {
+    let u = card_w;
+    let end = MISFIRE_LIT + MISFIRE_RUN;
+    // The dud, lying beside where it all started, fizzing now and then.
+    let dud = start + shift + vec2(u * 0.9, u * 0.4);
+    paint_firework(painter, dud, 0.3, u * 0.8);
+    let fizz = (t * 1.4).fract();
+    if t > end + 0.3 && fizz < 0.25 {
+        for k in 0..6 {
+            let a = k as f32 * 1.1 + t * 7.0;
+            painter.circle_filled(dud + vec2(-u * 0.75, 0.0) + vec2(a.cos(), a.sin()) * u * 0.15 * (1.0 + fizz * 4.0), 2.0, Color32::from_rgb(255, 220, 120));
+        }
+    }
+    if t < end {
+        let (at, angle) = misfire_at(path, start, t);
+        let at = at + shift;
+        if t < MISFIRE_LIT {
+            // Standing, the fuse spitting.
+            paint_firework(painter, at, -PI_F / 2.0, u);
+            let fuse = at + vec2(0.0, u * 0.5);
+            for k in 0..8 {
+                let a = k as f32 * 0.8 + t * 30.0;
+                painter.circle_filled(fuse + vec2(a.cos(), a.sin()) * u * 0.12 * ((t * 23.0 + k as f32).sin().abs() + 0.3), 2.0, Color32::from_rgb(255, 230, 120));
+            }
+        } else {
+            // Skittering: a jet of sparks out the back.
+            let k = (((t - MISFIRE_LIT) * MISFIRE_RATE) as usize).min(path.len().saturating_sub(1));
+            for (n, p) in path[k.saturating_sub(24)..=k].iter().rev().enumerate() {
+                let fade = 1.0 - n as f32 / 25.0;
+                painter.circle_filled(*p + shift + vec2(((n * 7) % 5) as f32 - 2.0, ((n * 3) % 5) as f32 - 2.0) * 2.0, 2.5 * fade + 1.0, Color32::from_rgb(255, 180, 70).gamma_multiply(fade));
+            }
+            paint_firework(painter, at, angle, u);
+        }
+    }
+    // The bangs: a flash and a starburst of colour.
+    let colors = [Color32::from_rgb(255, 90, 90), Color32::from_rgb(255, 220, 80), Color32::from_rgb(120, 220, 255), Color32::from_rgb(200, 140, 255)];
+    for (n, &(p, at)) in bangs.iter().enumerate() {
+        let s = t - at;
+        if !(0.0..0.6).contains(&s) {
+            continue;
+        }
+        let p = p + shift;
+        let big = if n + 1 == bangs.len() { 1.8 } else { 1.0 };
+        let k = s / 0.6;
+        painter.circle_filled(p, u * 0.6 * big * (1.0 - k), Color32::from_white_alpha((230.0 * (1.0 - k)) as u8));
+        for r in 0..16 {
+            let a = r as f32 / 16.0 * TAU + n as f32;
+            let d = u * big * (0.3 + 2.0 * k);
+            let c = colors[(r + n) % colors.len()].gamma_multiply(1.0 - k);
+            painter.line_segment([p + vec2(a.cos(), a.sin()) * d * 0.6, p + vec2(a.cos(), a.sin()) * d], Stroke::new(3.0, c));
+        }
+    }
+}
+
 fn capsule(painter: &egui::Painter, a: Pos2, b: Pos2, width: f32, fill: Color32, edge: Color32) {
     painter.line_segment([a, b], Stroke::new(width + 3.0, edge));
     painter.circle_filled(a, (width + 3.0) / 2.0, edge);
@@ -1623,6 +1776,12 @@ mod tests {
         assert!(a.x < area.left() && b.x > area.right(), "{a:?} {b:?}");
         assert!(m.y > a.y && (m.x - area.center().x).abs() < 1.0);
         assert_eq!(crack_at(Style::Stomp), STOMP_HIT);
+        // The misfiring rocket stays on the table and ends with its own bang.
+        let (path, bangs) = misfire_path(5, area, 80.0, pos2(500.0, 350.0));
+        assert!(path.iter().all(|p| area.contains(*p)));
+        assert_eq!(bangs.len(), 4);
+        assert_eq!(bangs.last().unwrap(), &(*path.last().unwrap(), MISFIRE_LIT + MISFIRE_RUN));
+        assert!(bangs.windows(2).all(|w| w[0].1 <= w[1].1));
         assert_eq!(crack_at(Style::Punch), 0.0);
         for i in 0..60 {
             let t = i as f32 * 0.08;
@@ -1641,6 +1800,9 @@ mod tests {
             paint_footprint(&painter, 80.0, pos2(500.0, 350.0), t);
             paint_dog(&painter, area, 80.0, pos2(500.0, 350.0), 1.0, t);
             paint_puddle(&painter, 80.0, pos2(500.0, 350.0), 1.0, t);
+            let (path, bangs) = misfire_path(3, area, 80.0, pos2(500.0, 350.0));
+            paint_misfire(&painter, 80.0, &path, &bangs, pos2(500.0, 350.0), Vec2::ZERO, t);
+            paint_misfire_marks(&painter, 80.0, &path, &bangs, Vec2::ZERO, t);
             paint_bullets(&painter, 80.0, &holes, Vec2::ZERO, t);
         }
     }

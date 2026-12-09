@@ -25,8 +25,10 @@ Developer tools are hidden from players. Turn them on with either:
 Dev mode adds:
 
 - a **Developer** menu on macOS with **Preview Win Celebration**,
-  **Preview Trash Can**, and a **Rage Quit** item for every style (made
-  from the style list, so new styles appear on their own)
+  **Preview Trash Can**, a **Rage Quit** item for every style, a
+  **Deal** item for every deal style and a **Celebrate** item for every
+  win celebration (all made from the style lists, so new styles appear on
+  their own)
 - a **Preview win celebration (dev)** button in Settings (and in the Options
   menu on Windows and Linux)
 
@@ -44,12 +46,14 @@ quits never count against your records.
 things without playing up to them. Demo runs never read or write the
 player's settings.
 
-- `win`: a finished board, so auto-complete and the win celebration play
+- `win`: a finished board, so auto-complete and the win celebration play;
+  `win-<style>` picks the celebration: cascade, fireworks, fountain,
+  champagne, dominoes, balloons, doglap, liftoff, disco, cardhouse
 - `hint`: deal #523323127 with a hint requested at once
 - `rage`: rage quits as soon as the deal has landed (next style from the
   shuffle bag); `rage-<style>` picks one: punch, sweep, kick, flip, chop,
   wind, cat, chainsaw, nuke, axe, bullets, tornado, blackhole, wreck, burn,
-  stomp, dog
+  stomp, dog, misfire
 - `deal-<style>`: the first game is dealt that way: classic, hands, ufo,
   pickup, dog, magician, cannon, rain, tornado, rake, pigeons, shark (the
   Developer menu has **Deal: ...** items for each, which start

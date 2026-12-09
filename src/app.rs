@@ -508,6 +508,11 @@ pub struct SolitaireApp {
     /// last one used, so the same style never comes up twice running.
     rage_bag: Vec<RageStyle>,
     rage_last: Option<RageStyle>,
+    /// Win celebrations come from a shuffle bag too (not remembered between
+    /// runs), and a demo can ask for a particular one.
+    celebration_bag: Vec<Style>,
+    celebration_last: Option<Style>,
+    demo_celebration: Option<Style>,
     records: Records,
     /// Records the last win set (celebrated in the win box), and when that
     /// box first appeared.
@@ -617,6 +622,7 @@ fn paint_limb(rage: &Rage, area: Rect, card_w: f32, painter: &egui::Painter, shi
         RageStyle::Dog => {
             rage_fx::paint_dog(painter, area, card_w, impact, rage.sweep_dir, t);
         }
+        RageStyle::Misfire => rage_fx::paint_misfire(painter, card_w, &rage.seam, &rage.holes, rage.impact, shift, t),
         RageStyle::Punch | RageStyle::Bullets => {}
     }
 }
@@ -639,6 +645,7 @@ fn paint_marks(rage: &Rage, card_w: f32, area: Rect, painter: &egui::Painter, sh
         RageStyle::Burn => rage_fx::paint_char(painter, card_w, impact, t),
         RageStyle::Stomp => rage_fx::paint_footprint(painter, card_w, impact, t),
         RageStyle::Dog => rage_fx::paint_puddle(painter, card_w, impact, rage.sweep_dir, t),
+        RageStyle::Misfire => rage_fx::paint_misfire_marks(painter, card_w, &rage.seam, &rage.holes, shift, t),
         _ => {}
     }
 }
@@ -816,7 +823,7 @@ impl SolitaireApp {
             game_difficulty = Difficulty::Classic;
         }
         match demo.as_str() {
-            "win" => {
+            d if d == "win" || d.starts_with("win-") => {
                 game.board = demo_win_board();
                 pyr.board = demo_pyramid_win_board();
                 fc.board = demo_freecell_win_board();
@@ -883,6 +890,9 @@ impl SolitaireApp {
             rage: None,
             rage_bag: saved.rage_bag.clone(),
             rage_last: saved.rage_last,
+            celebration_bag: Vec::new(),
+            celebration_last: None,
+            demo_celebration: demo.strip_prefix("win-").and_then(Style::from_id),
             records,
             win_records: Vec::new(),
             win_shown: None,
@@ -906,7 +916,7 @@ impl SolitaireApp {
             stuck_job: None,
             demo_rage: demo.starts_with("rage"),
             demo_abandon: demo == "abandon",
-            demo_pyr_win: demo == "win" && matches!(kind, GameKind::Pyramid | GameKind::Spider),
+            demo_pyr_win: (demo == "win" || demo.starts_with("win-")) && matches!(kind, GameKind::Pyramid | GameKind::Spider),
             show_help: demo == "help",
             show_about: demo == "about",
             show_appearance: demo == "appearance",
@@ -1819,10 +1829,20 @@ impl SolitaireApp {
             ),
             // Where the dog ends up doing its business.
             RageStyle::Dog => (pos2(a.center().x + (fx - 0.5) * card_w * 2.0, a.top() + a.height() * 0.5), None),
+            // Where the firework is set down and lit.
+            RageStyle::Misfire => (pos2(a.left() + a.width() * (0.3 + 0.4 * fx), a.top() + a.height() * (0.35 + 0.3 * fy)), None),
         };
-        let holes =
+        // Bullets: where the rounds land. The misfire: its path (in `seam`)
+        // and its bangs.
+        let mut holes =
             if style == RageStyle::Bullets { rage_fx::bullet_holes(self.rng.next_u64(), a, card_w) } else { Vec::new() };
-        let seam = if style == RageStyle::Chop { rage_fx::chop_seam(self.rng.next_u64(), a, card_w) } else { Vec::new() };
+
+        let mut seam = if style == RageStyle::Chop { rage_fx::chop_seam(self.rng.next_u64(), a, card_w) } else { Vec::new() };
+        if style == RageStyle::Misfire {
+            let (path, bangs) = rage_fx::misfire_path(self.rng.next_u64(), a, card_w, impact);
+            seam = path;
+            holes = bangs;
+        }
         let cat_first_swat = if self.rng.below(2) == 0 { 1.0 } else { -1.0 };
 
         self.record_loss();
@@ -1873,7 +1893,8 @@ impl SolitaireApp {
             | RageStyle::BlackHole
             | RageStyle::Wreck
             | RageStyle::Burn
-            | RageStyle::Dog => Duration::ZERO,
+            | RageStyle::Dog
+            | RageStyle::Misfire => Duration::ZERO,
             RageStyle::Stomp => Duration::from_secs_f32(rage_fx::STOMP_HIT),
             RageStyle::Nuke => Duration::from_secs_f32(rage_fx::NUKE_DROP),
             RageStyle::Axe => Duration::from_secs_f32(rage_fx::AXE_LAST),
@@ -1915,7 +1936,7 @@ impl SolitaireApp {
                 rev: rage_fx::SAW_REV,
             },
             RageStyle::Nuke | RageStyle::Axe | RageStyle::Stomp => Throw::Radial { impact },
-            RageStyle::Bullets => Throw::Shot,
+            RageStyle::Bullets | RageStyle::Misfire => Throw::Shot,
             RageStyle::Tornado => Throw::Tornado { start_x: impact.x, dir: rage.sweep_dir, speed: rage_fx::TORNADO_SPEED },
             RageStyle::BlackHole => Throw::BlackHole { center: impact },
             // Explicit delays say when the ball reaches each card.
@@ -1968,6 +1989,21 @@ impl SolitaireApp {
                     })
                     .collect(),
             ),
+            // The misfire: a card goes when the rocket skids into it or a bang
+            // goes off near it, and the last bang takes the rest.
+            RageStyle::Misfire => Some(
+                table
+                    .iter()
+                    .map(|(_, r)| {
+                        let c = r.center() + origin.to_vec2();
+                        let reach = r.width() * 0.8;
+                        let skid = rage.seam.iter().position(|p| (*p + origin.to_vec2()).distance(c) < reach).map(|k| rage_fx::MISFIRE_LIT + k as f32 / 60.0);
+                        let bang = rage.holes.iter().filter(|(p, _)| (*p + origin.to_vec2()).distance(c) < card_w * 2.5).map(|b| b.1).fold(f32::INFINITY, f32::min);
+                        let last = rage.holes.last().map_or(0.0, |b| b.1);
+                        skid.unwrap_or(f32::INFINITY).min(bang).min(last)
+                    })
+                    .collect(),
+            ),
             RageStyle::Wreck => Some(
                 table
                     .iter()
@@ -1994,8 +2030,12 @@ impl SolitaireApp {
             _ => None,
         });
         // Rounds hit whatever card is in their way, even one in the air.
-        let hits = rage.holes.iter().map(|(p, at)| (*p + origin.to_vec2(), *at)).collect();
-        let soot = (rage.style == RageStyle::Nuke).then_some((impact, card_w * 4.5));
+        let hits = if rage.style == RageStyle::Bullets { rage.holes.iter().map(|(p, at)| (*p + origin.to_vec2(), *at)).collect() } else { Vec::new() };
+        let soot = match rage.style {
+            RageStyle::Nuke => Some((impact, card_w * 4.5)),
+            RageStyle::Misfire => rage.holes.last().map(|(p, _)| (*p + origin.to_vec2(), card_w * 4.0)),
+            _ => None,
+        };
         let sim = Celebration::blast(BlastSetup {
             cards,
             throw,
@@ -2085,6 +2125,20 @@ impl SolitaireApp {
             RageStyle::Tornado | RageStyle::BlackHole => {
                 if t < 3.0 { vec2((t * 41.0).sin(), (t * 37.0).cos()) * 2.0 } else { Vec2::ZERO }
             }
+            RageStyle::Misfire => {
+                // A jolt at every bang, the biggest at the last.
+                let n = self.rage.as_ref().map_or(0, |r| r.holes.len());
+                self.rage.as_ref().map_or(Vec2::ZERO, |r| {
+                    r.holes.iter().enumerate().fold(Vec2::ZERO, |acc, (k, (_, at))| {
+                        let u = t - at;
+                        if !(0.0..0.35).contains(&u) {
+                            return acc;
+                        }
+                        let big = if k + 1 == n { 18.0 } else { 8.0 };
+                        acc + vec2((u * 80.0).sin(), (u * 67.0).cos()) * big * (1.0 - u / 0.35)
+                    })
+                })
+            }
             RageStyle::Sweep | RageStyle::Flip | RageStyle::Wind | RageStyle::Burn | RageStyle::Dog => Vec2::ZERO,
         }
     }
@@ -2146,7 +2200,7 @@ impl SolitaireApp {
             });
     }
 
-    fn start_celebration(&mut self, ctx: &egui::Context, foundations: [Vec<CardKey>; 4]) {
+    fn start_celebration(&mut self, ctx: &egui::Context, foundations: [Vec<CardKey>; 4], style: Option<Style>) {
         let (bounds, overlay, origin) = self.fly_area(ctx);
         let card_w = self.card_w_now();
         let card_size = vec2(card_w, card_w * ASPECT);
@@ -2160,7 +2214,10 @@ impl SolitaireApp {
             };
             (foundations[f].clone(), slot.center() + origin.to_vec2())
         });
-        let style = Style::ALL[self.rng.below(Style::ALL.len() as u64) as usize];
+        let style = style.unwrap_or_else(|| {
+            crate::cards::next_from_bag(&mut self.celebration_bag, self.celebration_last, &Style::ALL, &mut self.rng)
+        });
+        self.celebration_last = Some(style);
         let sim = Celebration::new(
             style,
             Setup {
@@ -2168,15 +2225,16 @@ impl SolitaireApp {
                 card_size,
                 bounds,
                 floor: bounds.bottom() - 4.0,
+                stage: self.board_area.translate(origin.to_vec2()),
                 seed: self.rng.next_u64(),
             },
         );
         self.celebration = Some(ActiveCelebration { sim, overlay, origin });
     }
 
-    fn preview_celebration(&mut self, ctx: &egui::Context) {
+    fn preview_celebration(&mut self, ctx: &egui::Context, style: Option<Style>) {
         let full = std::array::from_fn(|f| (1..=13).map(|r| (r, Suit::ALL[f])).collect());
-        self.start_celebration(ctx, full);
+        self.start_celebration(ctx, full, style);
     }
 
     fn show_celebration(&mut self, ctx: &egui::Context) {
@@ -2733,7 +2791,7 @@ impl SolitaireApp {
             .on_hover_text("Easy, Medium and Hard: when your moves make the game unwinnable, now and then the cards get thrown in the trash. You can always shake them back out.");
         if self.dev && ui.button("Preview win celebration (dev)").clicked() {
             let ctx = ui.ctx().clone();
-            self.preview_celebration(&ctx);
+            self.preview_celebration(&ctx, None);
             return true;
         }
         false
@@ -2809,7 +2867,12 @@ impl SolitaireApp {
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
             MenuCommand::PreviewCelebration => {
                 if self.dev {
-                    self.preview_celebration(ctx);
+                    self.preview_celebration(ctx, None);
+                }
+            }
+            MenuCommand::CelebrateAs(style) => {
+                if self.dev {
+                    self.preview_celebration(ctx, Some(style));
                 }
             }
             MenuCommand::RageAs(style) => {
@@ -3333,7 +3396,8 @@ impl eframe::App for SolitaireApp {
                     done.iter().skip(f).step_by(4).flatten().map(|c| key(*c)).collect()
                 }),
             };
-            self.start_celebration(ctx, foundations);
+            let style = self.demo_celebration.take();
+            self.start_celebration(ctx, foundations, style);
         }
         if self.timer.running() {
             ctx.request_repaint_after(Duration::from_millis(250));

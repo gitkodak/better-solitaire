@@ -16,38 +16,115 @@ use eframe::egui::{
 use crate::anim::CardKey;
 use crate::cards::SplitMix64;
 
+mod shows;
+use shows::Rocket;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
     /// Cards bounce along the floor leaving a trail of copies.
     Cascade,
-    /// Cards burst out of the foundations, spinning.
+    /// Rockets whistle up and burst into stars, flinging cards out.
     Fireworks,
     /// Cards shoot straight up and rain back down.
     Fountain,
+    /// A champagne cork pops and the cards spray out in a foaming arc.
+    Champagne,
+    /// The cards stand in a line and topple like dominoes.
+    Dominoes,
+    /// Each card floats away on its own balloon.
+    Balloons,
+    /// The dog does a victory lap with a trophy, scattering cards.
+    DogLap,
+    /// Each foundation lifts off like a rocket.
+    Liftoff,
+    /// Lights down, mirror ball, and the cards dance.
+    Disco,
+    /// The cards build a house of cards, which then collapses.
+    CardHouse,
     /// Rage quit: every card on the table blasts away from an impact point.
     Blast,
 }
 
 impl Style {
     /// The win celebrations (Blast is not one).
-    pub const ALL: [Style; 3] = [Style::Cascade, Style::Fireworks, Style::Fountain];
+    pub const ALL: [Style; 10] = [
+        Style::Cascade,
+        Style::Fireworks,
+        Style::Fountain,
+        Style::Champagne,
+        Style::Dominoes,
+        Style::Balloons,
+        Style::DogLap,
+        Style::Liftoff,
+        Style::Disco,
+        Style::CardHouse,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Cascade => "Cascade",
+            Style::Fireworks => "Fireworks",
+            Style::Fountain => "Fountain",
+            Style::Champagne => "Champagne",
+            Style::Dominoes => "Dominoes",
+            Style::Balloons => "Balloons",
+            Style::DogLap => "Dog's Victory Lap",
+            Style::Liftoff => "Liftoff",
+            Style::Disco => "Disco",
+            Style::CardHouse => "House of Cards",
+            Style::Blast => "Blast",
+        }
+    }
+
+    /// Stable name (demo states).
+    pub fn id(self) -> &'static str {
+        match self {
+            Style::Cascade => "cascade",
+            Style::Fireworks => "fireworks",
+            Style::Fountain => "fountain",
+            Style::Champagne => "champagne",
+            Style::Dominoes => "dominoes",
+            Style::Balloons => "balloons",
+            Style::DogLap => "doglap",
+            Style::Liftoff => "liftoff",
+            Style::Disco => "disco",
+            Style::CardHouse => "cardhouse",
+            Style::Blast => "blast",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Style> {
+        Style::ALL.into_iter().find(|s| s.id() == id)
+    }
 
     fn interval(self) -> f32 {
         match self {
             Style::Cascade => 0.16,
-            Style::Fireworks => 0.06,
+            Style::Fireworks | Style::Dominoes | Style::Disco => 0.025,
             Style::Fountain => 0.05,
+            Style::Champagne => 0.03,
+            Style::Balloons => 0.09,
+            Style::DogLap => 0.07,
+            Style::Liftoff | Style::CardHouse => 0.09,
             Style::Blast => 0.0,
         }
     }
 
     fn gravity(self) -> f32 {
         match self {
-            Style::Cascade => 1400.0,
-            Style::Fireworks => 900.0,
-            Style::Fountain => 1300.0,
+            Style::Cascade | Style::DogLap | Style::Dominoes | Style::CardHouse => 1400.0,
+            Style::Fireworks => 700.0,
+            Style::Fountain | Style::Champagne => 1300.0,
+            Style::Liftoff | Style::Disco => 1100.0,
+            Style::Balloons => 0.0,
             Style::Blast => 1500.0,
         }
+    }
+
+    /// Choreographed: cards follow a script (see `shows::pose`) before
+    /// physics takes over.
+    fn scripted(self) -> bool {
+        matches!(self, Style::Dominoes | Style::Disco | Style::CardHouse | Style::Balloons)
     }
 }
 
@@ -59,6 +136,9 @@ pub struct Setup {
     pub bounds: Rect,
     /// Where cascading cards bounce.
     pub floor: f32,
+    /// The game window's table, for shows that stay on it (dominoes, the
+    /// disco, the house of cards, the dog's lap).
+    pub stage: Rect,
     pub seed: u64,
 }
 
@@ -150,6 +230,12 @@ struct Flyer {
     soot: f32,
     /// Bullet holes, relative to the centre of the (unrotated) piece.
     holes: Vec<Vec2>,
+    /// Opacity (fading out at the end of some shows).
+    alpha: f32,
+    /// Following a script rather than physics (see `Style::scripted`).
+    scripted: bool,
+    /// Its place in its foundation, counting from the top (0 = the King).
+    depth: usize,
 }
 
 const FULL_UV: Rect = Rect { min: Pos2 { x: 0.0, y: 0.0 }, max: Pos2 { x: 1.0, y: 1.0 } };
@@ -175,6 +261,9 @@ impl Flyer {
             fade: 0.0,
             soot: 0.0,
             holes: Vec::new(),
+            alpha: 1.0,
+            scripted: false,
+            depth: 0,
         }
     }
 
@@ -198,6 +287,8 @@ struct Confetti {
     color: Color32,
     size: Vec2,
     life: f32,
+    /// A round spark rather than a paper rectangle.
+    round: bool,
 }
 
 /// Bits of felt and table knocked loose by the punch.
@@ -240,6 +331,12 @@ pub struct Celebration {
     throw: Throw,
     /// Pending rounds (see `BlastSetup::hits`), soonest last.
     hits: Vec<(Pos2, f32)>,
+    /// The game window's table (see `Setup::stage`).
+    stage: Rect,
+    /// Fireworks rockets.
+    rockets: Vec<Rocket>,
+    /// Each foundation's centre.
+    piles: [Pos2; 4],
 }
 
 impl Celebration {
@@ -251,7 +348,9 @@ impl Celebration {
             for (f, (cards, center)) in setup.foundations.iter().enumerate() {
                 if let Some(&card) = cards.len().checked_sub(depth + 1).and_then(|i| cards.get(i)) {
                     let at = flyers.len() as f32 * style.interval();
-                    flyers.push(Flyer::new(card, true, Some(f), *center, at));
+                    let mut flyer = Flyer::new(card, true, Some(f), *center, at);
+                    flyer.depth = depth;
+                    flyers.push(flyer);
                 }
             }
         }
@@ -269,10 +368,17 @@ impl Celebration {
             launched_per_foundation: [0; 4],
             throw: Throw::Radial { impact: Pos2::ZERO },
             hits: Vec::new(),
+            stage: setup.stage,
+            rockets: Vec::new(),
+            piles: std::array::from_fn(|f| setup.foundations[f].1),
         };
         let centers: Vec<Pos2> = setup.foundations.iter().map(|(_, p)| *p).collect();
         let mid = centers.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / centers.len() as f32;
-        c.burst(mid.to_pos2(), 160, 900.0, &CONFETTI_COLORS);
+        // The shows with a slower start keep their confetti for later.
+        if matches!(style, Style::Cascade | Style::Fountain | Style::Balloons) {
+            c.burst(mid.to_pos2(), 160, 900.0, &CONFETTI_COLORS);
+        }
+        c.set_up_show();
         c
     }
 
@@ -292,6 +398,9 @@ impl Celebration {
             launched_per_foundation: [0; 4],
             throw: setup.throw,
             hits: setup.hits.clone(),
+            stage: setup.bounds,
+            rockets: Vec::new(),
+            piles: [Pos2::ZERO; 4],
         };
         // Soonest last, so landing rounds pop off the end.
         c.hits.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -374,6 +483,7 @@ impl Celebration {
                 color,
                 size: vec2(w, w * 0.45),
                 life: self.range(2.5, 5.0),
+                round: false,
             };
             self.confetti.push(piece);
         }
@@ -385,11 +495,14 @@ impl Celebration {
                 let vx = self.sign() * self.range(140.0, 420.0);
                 (vec2(vx, -self.range(0.0, 380.0)), 0.0)
             }
-            Style::Fireworks => {
-                let a = self.range(-PI * 0.95, -PI * 0.05);
-                let s = self.range(700.0, 1500.0);
-                (vec2(a.cos(), a.sin()) * s, self.sign() * self.range(2.0, 8.0))
-            }
+            Style::Fireworks
+            | Style::Champagne
+            | Style::Dominoes
+            | Style::Balloons
+            | Style::DogLap
+            | Style::Liftoff
+            | Style::Disco
+            | Style::CardHouse => self.launch_show(i),
             Style::Fountain => {
                 let vx = self.range(-260.0, 260.0);
                 (vec2(vx, -self.range(1100.0, 1700.0)), self.sign() * self.range(1.0, 5.0))
@@ -461,6 +574,7 @@ impl Celebration {
                             color: EMBER_COLORS[(self.rand() * 3.0) as usize % 3],
                             size: vec2(4.0, 4.0),
                             life: self.range(0.5, 1.0),
+                            round: true,
                         };
                         self.confetti.push(piece);
                     }
@@ -481,6 +595,7 @@ impl Celebration {
                 }
             },
         };
+        let scripted = self.follows_script(i);
         let f = &mut self.flyers[i];
         f.launched = true;
         f.vel = vel;
@@ -488,10 +603,7 @@ impl Celebration {
         if let Some(found) = f.foundation {
             self.launched_per_foundation[found] += 1;
         }
-        let at = f.pos;
-        if self.style == Style::Fireworks {
-            self.burst(at, 8, 500.0, &CONFETTI_COLORS);
-        }
+        f.scripted = scripted;
     }
 
     pub fn step(&mut self) {
@@ -517,14 +629,44 @@ impl Celebration {
             }
         }
 
+        self.step_show(dt);
+        // Scripted cards' places this frame (None once physics takes over).
+        let poses: Vec<Option<(Pos2, f32, f32)>> =
+            if self.style.scripted() { (0..self.flyers.len()).map(|i| self.pose(i)).collect() } else { Vec::new() };
+        for (i, pose) in poses.iter().enumerate() {
+            let f = &self.flyers[i];
+            if !f.launched || f.done || !f.scripted {
+                continue;
+            }
+            match pose {
+                Some((p, angle, scale)) => {
+                    let f = &mut self.flyers[i];
+                    f.age += dt;
+                    f.pos = *p;
+                    f.angle = *angle;
+                    f.scale = *scale;
+                }
+                None => {
+                    // The script is over: off it goes.
+                    let (vel, spin) = self.free_kick(i);
+                    let f = &mut self.flyers[i];
+                    f.scripted = false;
+                    f.vel = vel;
+                    f.spin = spin;
+                    f.age = 0.0;
+                }
+            }
+        }
+
         let (g, half, bounds, floor) = (self.style.gravity(), self.card / 2.0, self.bounds, self.floor);
+        let (style, stage) = (self.style, self.stage);
         let stamp_gap = self.card.x * 0.22;
         let wind = match self.throw {
             Throw::Wind { dir, .. } if self.style == Style::Blast => Some(dir),
             _ => None,
         };
         let (throw, elapsed, card) = (self.throw, self.elapsed, self.card);
-        for f in self.flyers.iter_mut().filter(|f| f.launched && !f.done) {
+        for f in self.flyers.iter_mut().filter(|f| f.launched && !f.done && !f.scripted) {
             f.age += dt;
             let phase = f.card.0 as f32 * 0.9 + f.origin.x * 0.01;
             match throw {
@@ -568,6 +710,17 @@ impl Celebration {
                 }
                 _ => {}
             }
+            if style == Style::Balloons {
+                // Floating up, swaying on the string.
+                f.vel.y = (f.vel.y - 130.0 * dt).max(-360.0);
+                f.vel.x += (f.age * 2.0 + phase).sin() * 45.0 * dt;
+                f.pos += f.vel * dt;
+                f.angle = (f.age * 1.6 + phase).sin() * 0.12;
+                if f.pos.y + half.y + card.x * 1.6 < bounds.top() {
+                    f.done = true;
+                }
+                continue;
+            }
             if let Some(dir) = wind {
                 // Leaves: light, pushed along, swaying up and down.
                 let phase = f.card.0 as f32 * 1.7;
@@ -583,6 +736,22 @@ impl Celebration {
             if self.style == Style::Cascade && f.pos.y + half.y > floor {
                 f.pos.y = floor - half.y;
                 f.vel.y = -f.vel.y * 0.78;
+            }
+            if style == Style::CardHouse {
+                // The heap settles on the table, then fades away.
+                let rest = stage.bottom() - half.y * f.scale * 0.6;
+                if f.pos.y > rest {
+                    f.pos.y = rest;
+                    f.vel.y *= -0.3;
+                    f.vel.x *= 0.7;
+                    f.spin *= 0.6;
+                }
+                if f.age > 2.4 {
+                    f.alpha -= dt / 0.6;
+                    if f.alpha <= 0.0 {
+                        f.done = true;
+                    }
+                }
             }
             if self.style == Style::Cascade && f.pos.distance(f.last_stamp) >= stamp_gap {
                 self.stamps.push_back((f.card, f.pos));
@@ -600,8 +769,9 @@ impl Celebration {
         }
 
         for c in &mut self.confetti {
-            c.vel.y += 500.0 * dt;
-            c.vel *= 0.985;
+            // Sparks drift; paper falls.
+            c.vel.y += if c.round { 160.0 } else { 500.0 } * dt;
+            c.vel *= if c.round { 0.97 } else { 0.985 };
             c.pos += c.vel * dt;
             c.angle += c.spin * dt;
             c.life -= dt;
@@ -620,13 +790,17 @@ impl Celebration {
 
     pub fn finished(&self) -> bool {
         self.elapsed > MAX_SECONDS
-            || (self.elapsed > 0.5 && self.flyers.iter().all(|f| f.done) && self.confetti.is_empty())
+            || (self.elapsed > 0.5
+                && self.flyers.iter().all(|f| f.done)
+                && self.confetti.is_empty()
+                && self.elapsed > self.show_end())
     }
 
     /// `offset` converts global coordinates to the painter's.
     /// `tex` maps a card and whether it is face up to its image.
     pub fn paint(&self, painter: &egui::Painter, offset: Vec2, tex: &mut dyn FnMut(CardKey, bool) -> TextureId) {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        self.paint_back(painter, offset, tex);
         for &(card, pos) in &self.stamps {
             painter.image(tex(card, true), Rect::from_center_size(pos + offset, self.card), uv, Color32::WHITE);
         }
@@ -636,7 +810,12 @@ impl Celebration {
             let pts = [vec2(-h.x, -h.y), vec2(h.x, -h.y), vec2(h.x, h.y), vec2(-h.x, h.y)]
                 .map(|v| c.pos + offset + rot * v)
                 .to_vec();
-            painter.add(Shape::convex_polygon(pts, c.color, Stroke::NONE));
+            if c.round {
+                let fade = (c.life / 0.4).min(1.0);
+                painter.circle_filled(c.pos + offset, c.size.x / 2.0, c.color.gamma_multiply(fade));
+            } else {
+                painter.add(Shape::convex_polygon(pts, c.color, Stroke::NONE));
+            }
         }
         // A blast's cards stay put on the table until they are hit.
         if self.style == Style::Blast {
@@ -646,7 +825,11 @@ impl Celebration {
         }
         for f in self.flyers.iter().filter(|f| f.launched && !f.done) {
             self.paint_flyer(painter, offset, f, tex);
+            if self.style == Style::Balloons {
+                self.paint_balloon(painter, offset, f);
+            }
         }
+        self.paint_front(painter, offset);
     }
 
     /// One card (or piece of one), with whatever has happened to it.
@@ -659,7 +842,7 @@ impl Celebration {
         // Soot and fire darken it; burning away fades it out.
         let dark = (f.soot * 0.75 + f.fade * 0.85).min(0.9);
         let shade = |c: f32, to: f32| (c + (to - c) * dark) as u8;
-        let alpha = 1.0 - f.fade * f.fade;
+        let alpha = (1.0 - f.fade * f.fade) * f.alpha.clamp(0.0, 1.0);
         let tint = Color32::from_rgba_unmultiplied(shade(255.0, 60.0), shade(255.0, 44.0), shade(255.0, 34.0), (alpha * 255.0) as u8);
         let mut mesh = Mesh::with_texture(tex(f.card, f.face_up));
         mesh.add_rect_with_uv(Rect::from_center_size(center, f.size(self.card)), f.uv, tint);
@@ -703,6 +886,7 @@ mod tests {
             card_size: vec2(100.0, 140.0),
             bounds: Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 900.0)),
             floor: 890.0,
+            stage: Rect::from_min_size(pos2(100.0, 50.0), vec2(1000.0, 800.0)),
             seed: 9,
         }
     }

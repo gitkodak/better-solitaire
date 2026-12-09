@@ -246,6 +246,17 @@ After you have played a game for at least 3 minutes and 30 moves, **Am I
 stuck?** becomes available. It tells you whether your game can still be won,
 without giving away how. (Use **Hint** if you want a move.)
 
+## Winning
+
+Win a game and the cards celebrate, in one of ten ways picked at random
+(every one comes up before any repeats): a cascade, fireworks (rockets go
+up, burst, and fling the cards out), a fountain, champagne (the cork pops
+and the cards gush out of the bottle), dominoes (the whole deck stood in a
+row along the bottom, then toppled), balloons (each card floats off on its
+own), the dog's victory lap (with a trophy), rocket liftoff (each pile
+blasts off), a disco (lights down, mirror ball, every card dancing), or a
+house of cards that wobbles and falls. Click the table to skip it.
+
 ## Rage quit
 
 Had enough? **Rage quit** gives up with style. First the table shakes harder
@@ -254,8 +265,9 @@ random (every one comes up before any repeats, and never the same one twice
 in a row): a punch that cracks the table, an arm that sweeps it clear, a
 kick, a table flip, a karate chop that splits the table in two, a gust of
 wind, a cat with opinions, a chainsaw, a nuke, an axe, a spray of bullet
-holes, a tornado, a black hole, a wrecking ball, a fire, a giant foot, or a
-dog that makes itself at home. Then you find out whether you could still have won, or whether the
+holes, a tornado, a black hole, a wrecking ball, a fire, a giant foot, a dog that
+makes itself at home, or a firework that tips over and skitters round the
+table setting off the others. Then you find out whether you could still have won, or whether the
 game was already lost (or never winnable at all).
 
 ## Keyboard

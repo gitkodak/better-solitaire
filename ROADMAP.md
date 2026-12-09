@@ -10,8 +10,15 @@
 - Procedurally generated SVG card art with a continuous card-size slider
 - macOS `.app` bundle script
 - Card movement and dealing animations, speed configurable down to instant
-- Win celebrations (cascade, fireworks, fountain) that can fly outside the
-  game window via a transparent click-through overlay
+- Win celebrations that can fly outside the game window via a transparent
+  click-through overlay: cascade, fireworks (rockets with trails that burst
+  and fling the cards), fountain, champagne (cork, foam, cards gush from the
+  bottle), dominoes (the deck stood in a row and toppled in a wave),
+  balloons (cards drift down, each balloon fills, they float off), the dog's
+  victory lap (trophy in its mouth, confetti off its back), rocket liftoff
+  (one per foundation pile), disco (dimmed table, spotlights, mirror ball,
+  every card dancing in a grid), house of cards (built level by level,
+  wobbles, collapses). Picked from a shuffle bag
 - Klondike solver (perfect information) with Winnable / Unwinnable / Unknown
   verdicts, run in background threads so the UI never blocks
 - **Hint** (button or H): follows a solver-proven winning line, instant while
@@ -50,7 +57,10 @@
   black hole (cards spiral in, shrinking to nothing), wrecking ball (one
   swing through), burn it down (fire spreads in a ring, cards char and
   burn away, the table is left charred), giant foot (shadow, stomp, crack,
-  footprint), dog (charges through, sniffs, lifts its leg, leaves a puddle,
+  footprint), fireworks gone wrong (a lit rocket tips over and skitters
+  round the table, leaving a scorched track and setting off bangs; cards go
+  as it reaches them, and the last bang sends the rest off sooty), dog
+  (charges through, sniffs, lifts its leg, leaves a puddle,
   trots off). Marks left in the table are drawn under the flying cards;
   bullet rounds hole any card in their way, even mid-air, and the hole
   stays on the card; the chainsaw cuts the cards on its line in two; the
@@ -117,7 +127,8 @@
 
 ## Planned
 
-- **More rage quit variations**: seventeen so far; room for more
+- **More rage quit variations**: eighteen so far; room for more
+- **More win celebrations**: ten so far; room for more
 - **More deal styles**: twelve so far; room for more
 - **More game types**: a small, curated set of other solitaires (not a
   giant collection like AisleRiot). Pyramid, FreeCell and Spider are done;
