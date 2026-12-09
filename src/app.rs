@@ -1,6 +1,7 @@
 //! The window: toolbar, board painting, pointer handling, animation hookup.
 //! Klondike is drawn and played here; Pyramid's table is in `pyramid_view`.
 
+mod freecell_view;
 mod pyramid_view;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use crate::deal_bank;
 use crate::difficulty::Difficulty;
 use crate::celebrate::{BlastSetup, Celebration, Setup, Style, Throw};
 use crate::game::{Board, DrawMode, Game, PileId};
+use crate::freecell;
 use crate::help::{self, MenuCommand};
 use crate::kind::GameKind;
 use crate::pyramid;
@@ -442,6 +444,12 @@ pub struct SolitaireApp {
     pyr_drag: Option<(pyramid::Spot, Vec2)>,
     pyr_hint_job: Option<pyramid_view::PyHintJob>,
     pyr_hint: Option<(pyramid::Act, Instant)>,
+    /// FreeCell's state, a dragged card or run (where from, how many, and
+    /// where it was grabbed), and FreeCell hints.
+    fc: freecell::Game,
+    fc_drag: Option<(freecell::Loc, usize, Vec2)>,
+    fc_hint_job: Option<freecell_view::FcHintJob>,
+    fc_hint: Option<(freecell::Move, Instant)>,
     /// Mode for the next deal; can differ from the current game's mode.
     draw_mode: DrawMode,
     /// Level for the next deal, and the level of the deal being played.
@@ -706,6 +714,16 @@ fn demo_win_board() -> Board {
     b
 }
 
+/// FreeCell with only the Kings left, in order, to finish by itself.
+fn demo_freecell_win_board() -> freecell::Board {
+    let mut b = freecell::Board::default();
+    for (f, s) in Suit::ALL.iter().enumerate() {
+        b.foundations[f] = (1..=12).map(|r| Card::new(r, *s).up()).collect();
+        b.cols[f * 2] = vec![Card::new(13, *s).up()];
+    }
+    b
+}
+
 /// Pyramid one move from a win: only a King left in the pyramid.
 fn demo_pyramid_win_board() -> pyramid::Board {
     let mut b = pyramid::Board::deal(1);
@@ -733,21 +751,29 @@ impl SolitaireApp {
         let (seed, mut game_difficulty) = deal_for(draw_mode, difficulty, &mut rng, 0);
         let mut game = Game::new(seed, draw_mode);
         let mut pyr = pyramid::Game::new(1);
+        let mut fc = freecell::Game::new(1);
         if kind == GameKind::Pyramid {
             let (seed, level) = pyramid::deal_for(difficulty, &mut rng, 0);
             pyr = pyramid::Game::new(seed);
+            game_difficulty = level;
+        }
+        if kind == GameKind::FreeCell {
+            let (seed, level) = freecell::deal_for(difficulty, &mut rng, 0);
+            fc = freecell::Game::new(seed);
             game_difficulty = level;
         }
         // A particular deal for the first game (Classic: its level is unknown).
         if let Some(seed) = std::env::var("BETTER_SOLITAIRE_DEAL").ok().and_then(|v| v.parse::<u64>().ok()) {
             game = Game::new(seed, draw_mode);
             pyr = pyramid::Game::new(seed);
+            fc = freecell::Game::new(seed);
             game_difficulty = Difficulty::Classic;
         }
         match demo.as_str() {
             "win" => {
                 game.board = demo_win_board();
                 pyr.board = demo_pyramid_win_board();
+                fc.board = demo_freecell_win_board();
             }
             // "Am I stuck?" already unlocked.
             "stuck" => {
@@ -767,6 +793,10 @@ impl SolitaireApp {
             pyr_drag: None,
             pyr_hint_job: None,
             pyr_hint: None,
+            fc,
+            fc_drag: None,
+            fc_hint_job: None,
+            fc_hint: None,
             difficulty,
             game_difficulty,
             draw_mode,
@@ -805,7 +835,11 @@ impl SolitaireApp {
             win_records: Vec::new(),
             win_shown: None,
             show_records: demo == "records",
-            records_tab: if kind == GameKind::Pyramid { RecordMode::Pyramid } else { RecordMode::klondike(draw_mode) },
+            records_tab: match kind {
+                GameKind::Klondike => RecordMode::klondike(draw_mode),
+                GameKind::Pyramid => RecordMode::Pyramid,
+                GameKind::FreeCell => RecordMode::FreeCell,
+            },
             confirm_reset: false,
             trash: None,
             game_surprise: false,
@@ -845,6 +879,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => self.game.board.is_won(),
             GameKind::Pyramid => self.pyr.board.is_won(),
+            GameKind::FreeCell => self.fc.board.is_won(),
         }
     }
 
@@ -852,6 +887,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => self.game.moves,
             GameKind::Pyramid => self.pyr.moves,
+            GameKind::FreeCell => self.fc.moves,
         }
     }
 
@@ -859,6 +895,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => self.game.seed,
             GameKind::Pyramid => self.pyr.seed,
+            GameKind::FreeCell => self.fc.seed,
         }
     }
 
@@ -867,6 +904,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => self.game.score,
             GameKind::Pyramid => self.pyr.score,
+            GameKind::FreeCell => self.fc.score,
         }
     }
 
@@ -874,6 +912,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => self.game.can_undo(),
             GameKind::Pyramid => self.pyr.can_undo(),
+            GameKind::FreeCell => self.fc.can_undo(),
         }
     }
 
@@ -881,6 +920,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => RecordMode::klondike(self.game.draw_mode),
             GameKind::Pyramid => RecordMode::Pyramid,
+            GameKind::FreeCell => RecordMode::FreeCell,
         }
     }
 
@@ -889,6 +929,7 @@ impl SolitaireApp {
         match self.playing {
             GameKind::Klondike => fit_card_width(self.card_w, self.board_area),
             GameKind::Pyramid => pyramid_view::fit_width(self.card_w, self.board_area),
+            GameKind::FreeCell => freecell_view::fit_width(self.card_w, self.board_area),
         }
     }
 
@@ -912,6 +953,7 @@ impl SolitaireApp {
                     .map(|c| (*c, rects[&key(*c)]))
                     .collect()
             }
+            GameKind::FreeCell => self.fc_cards(),
         }
     }
 
@@ -987,6 +1029,14 @@ impl SolitaireApp {
             });
             return rx;
         }
+        if self.playing == GameKind::FreeCell {
+            let line = self.fc.line();
+            let dealt_winnable = self.game_difficulty != Difficulty::Classic && line[0] == freecell::Game::new(self.fc.seed).board;
+            std::thread::spawn(move || {
+                let _ = tx.send(freecell::fate(&line, dealt_winnable, None));
+            });
+            return rx;
+        }
         let line = self.game.line();
         let mode = self.game.draw_mode;
         // Banked deals are already proven winnable.
@@ -1022,6 +1072,14 @@ impl SolitaireApp {
                 let board = self.pyr.board.clone();
                 std::thread::spawn(move || {
                     let _ = tx.send(pyramid::solve(&board, budget, None).verdict);
+                });
+            }
+            GameKind::FreeCell => {
+                // FreeCell positions are bigger: a tenth of the budget is
+                // plenty and keeps it quick.
+                let board = self.fc.board.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(freecell::solve(&board, (budget / 10).max(freecell::BUDGET), None).verdict);
                 });
             }
         }
@@ -1120,6 +1178,7 @@ impl SolitaireApp {
         let (mut seed, level) = match kind {
             GameKind::Klondike => deal_for(self.draw_mode, self.difficulty, &mut self.rng, last),
             GameKind::Pyramid => pyramid::deal_for(self.difficulty, &mut self.rng, last),
+            GameKind::FreeCell => freecell::deal_for(self.difficulty, &mut self.rng, last),
         };
         let roll_surprise = !std::mem::take(&mut self.force_real)
             && level != Difficulty::Classic
@@ -1128,6 +1187,8 @@ impl SolitaireApp {
             .then(|| match kind {
                 GameKind::Klondike => deal_bank::pick_unwinnable(self.draw_mode, &mut self.rng),
                 GameKind::Pyramid => pyramid::pick_unwinnable(&mut self.rng),
+                // Unwinnable FreeCell deals are too rare to keep a pool of.
+                GameKind::FreeCell => None,
             })
             .flatten();
         if let Some(s) = surprise {
@@ -1139,9 +1200,11 @@ impl SolitaireApp {
         match kind {
             GameKind::Klondike => self.game = Game::new(seed, self.draw_mode),
             GameKind::Pyramid => self.pyr = pyramid::Game::new(seed),
+            GameKind::FreeCell => self.fc = freecell::Game::new(seed),
         }
         self.pyr_sel = None;
         self.pyr_drag = None;
+        self.fc_drag = None;
         self.game_difficulty = level;
         self.trash = None;
         self.midgame_rolled = false;
@@ -1163,6 +1226,7 @@ impl SolitaireApp {
             job.cancel.store(true, Ordering::Relaxed);
         }
         self.cancel_pyr_hint();
+        self.cancel_fc_hint();
         self.hint = None;
         self.hint_note = None;
     }
@@ -1170,6 +1234,10 @@ impl SolitaireApp {
     fn request_hint(&mut self) {
         if self.playing == GameKind::Pyramid {
             self.request_pyr_hint();
+            return;
+        }
+        if self.playing == GameKind::FreeCell {
+            self.request_fc_hint();
             return;
         }
         if self.game.board.is_won() || self.hint_job.is_some() || self.rage.is_some() || self.trash.is_some() {
@@ -1337,6 +1405,7 @@ impl SolitaireApp {
         self.tweens.clear();
         self.pyr_sel = None;
         self.pyr_drag = None;
+        self.fc_drag = None;
         self.deal = None;
         let cards = self.table_cards().into_iter().map(|(c, r)| (key(c), c.face_up, r)).collect();
         self.trash = Some((TrashCan::new(cards, self.board_area, self.card_w_now()), reason));
@@ -1461,6 +1530,22 @@ impl SolitaireApp {
                     cards.extend(self.pyr.board.stock.iter().rev().map(|c| dealt(c, from, from)));
                 }
             }
+            GameKind::FreeCell => {
+                // No stock in FreeCell: the deck sits in the first free cell.
+                let layout = self.fc_layout();
+                let rects = self.fc_card_rects(&layout);
+                let from = layout.slot(freecell::Loc::Cell(0));
+                let b = &self.fc.board;
+                // Across the columns, row by row (any Aces already went up).
+                cards.extend(b.foundations.iter().flatten().map(|c| dealt(c, from, rects[&key(*c)])));
+                for row in 0..7 {
+                    for col in &b.cols {
+                        if let Some(c) = col.get(row) {
+                            cards.push(dealt(c, from, rects[&key(*c)]));
+                        }
+                    }
+                }
+            }
         }
         let speed = (self.anim_ms / 180.0).max(0.25);
         let seed = self.rng.next_u64();
@@ -1483,6 +1568,9 @@ impl SolitaireApp {
             }
             GameKind::Pyramid => {
                 self.pyr_perform(&[], |g| g.undo());
+            }
+            GameKind::FreeCell => {
+                self.fc_perform(&[], |g| g.undo());
             }
         }
     }
@@ -1512,6 +1600,10 @@ impl SolitaireApp {
     }
 
     fn auto_complete_step(&mut self, ctx: &egui::Context) {
+        if self.playing == GameKind::FreeCell {
+            self.fc_auto_complete_step(ctx);
+            return;
+        }
         if self.playing != GameKind::Klondike
             || self.drag.is_some()
             || self.rage.is_some()
@@ -1567,6 +1659,7 @@ impl SolitaireApp {
         self.deal = None;
         self.drag = None;
         self.pyr_drag = None;
+        self.fc_drag = None;
         self.pyr_sel = None;
         self.tweens.clear();
         self.celebration = None;
@@ -1954,6 +2047,7 @@ impl SolitaireApp {
             let slot = match self.playing {
                 GameKind::Klondike => self.layout().slot(PileId::Foundation(f)),
                 GameKind::Pyramid => self.pyr_layout().slot(pyramid_view::Place::Removed),
+                GameKind::FreeCell => self.fc_layout().slot(freecell::Loc::Found(f)),
             };
             (foundations[f].clone(), slot.center() + origin.to_vec2())
         });
@@ -2049,7 +2143,7 @@ impl SolitaireApp {
             if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
                 self.undo();
             }
-            let can_hint = !won && self.hint_job.is_none() && self.pyr_hint_job.is_none() && !busy;
+            let can_hint = !won && self.hint_job.is_none() && self.pyr_hint_job.is_none() && self.fc_hint_job.is_none() && !busy;
             if ui
                 .add_enabled(can_hint, egui::Button::new("Hint"))
                 .on_hover_text("Suggest a move (H)")
@@ -2244,6 +2338,22 @@ impl SolitaireApp {
             }
         } else if self.deal.is_some() {
             // Hands off while the cards are still coming in.
+        } else if self.rage.is_none() && self.playing == GameKind::FreeCell {
+            let layout = self.fc_layout();
+            if response.drag_started() {
+                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                    self.fc_begin_drag(&layout, p);
+                }
+            }
+            if response.drag_stopped() {
+                if let (Some((from, count, grab)), Some(p)) = (self.fc_drag.take(), pointer) {
+                    self.fc_drop(&layout, from, count, grab, p);
+                }
+            } else if response.clicked() {
+                if let Some(p) = response.interact_pointer_pos() {
+                    self.fc_click(&layout, p);
+                }
+            }
         } else if self.rage.is_none() && self.playing == GameKind::Pyramid {
             let layout = self.pyr_layout();
             if response.drag_started() {
@@ -2286,6 +2396,10 @@ impl SolitaireApp {
             GameKind::Pyramid => {
                 let shake = self.shake();
                 self.paint_pyramid(&painter, &ctx, px, shake, pointer);
+            }
+            GameKind::FreeCell => {
+                let shake = self.shake();
+                self.paint_freecell(&painter, &ctx, px, shake, pointer);
             }
         }
         if let Some(rage) = &self.rage {
@@ -2501,6 +2615,7 @@ impl SolitaireApp {
         self.records_tab = match kind {
             GameKind::Klondike => RecordMode::klondike(self.draw_mode),
             GameKind::Pyramid => RecordMode::Pyramid,
+            GameKind::FreeCell => RecordMode::FreeCell,
         };
         if self.moves() == 0 && self.playing != kind && self.rage.is_none() {
             self.new_game();
@@ -2532,6 +2647,7 @@ impl SolitaireApp {
             MenuCommand::Records => self.show_records = true,
             MenuCommand::GameKlondike => self.set_kind(GameKind::Klondike),
             MenuCommand::GamePyramid => self.set_kind(GameKind::Pyramid),
+            MenuCommand::GameFreeCell => self.set_kind(GameKind::FreeCell),
             MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
             MenuCommand::PreviewCelebration => {
@@ -2934,6 +3050,13 @@ impl eframe::App for SolitaireApp {
                     };
                     continue;
                 }
+                if self.playing == GameKind::FreeCell {
+                    match freecell::best_guess(&self.fc.board) {
+                        Some(m) => self.fc.try_move(m),
+                        None => break,
+                    };
+                    continue;
+                }
                 let action = solver::heuristic_action(&self.game.board);
                 match action {
                     Some(Action::Move { from, count, to }) => {
@@ -2984,11 +3107,28 @@ impl eframe::App for SolitaireApp {
         }
         self.poll_hint(ctx);
         self.poll_pyr_hint(ctx);
+        self.poll_fc_hint(ctx);
+        // A hint is shown once the cards have landed; its time on screen
+        // starts then.
+        if !self.settled() {
+            let now = Instant::now();
+            if let Some(h) = &mut self.hint {
+                h.since = now;
+            }
+            if let Some(h) = &mut self.pyr_hint {
+                h.1 = now;
+            }
+            if let Some(h) = &mut self.fc_hint {
+                h.1 = now;
+            }
+        }
         if self.hint.as_ref().is_some_and(|h| h.since.elapsed() > HINT_SHOW)
             || self.pyr_hint.is_some_and(|(_, since)| since.elapsed() > HINT_SHOW)
+            || self.fc_hint.is_some_and(|(_, since)| since.elapsed() > HINT_SHOW)
         {
             self.hint = None;
             self.pyr_hint = None;
+            self.fc_hint = None;
             self.hint_note = None;
         }
         self.auto_complete_step(ctx);
@@ -3012,6 +3152,7 @@ impl eframe::App for SolitaireApp {
                 GameKind::Pyramid => std::array::from_fn(|f| {
                     self.pyr.board.removed.iter().filter(|c| c.suit == Suit::ALL[f]).map(|c| key(*c)).collect()
                 }),
+                GameKind::FreeCell => std::array::from_fn(|f| self.fc.board.foundations[f].iter().map(|c| key(*c)).collect()),
             };
             self.start_celebration(ctx, foundations);
         }

@@ -122,6 +122,19 @@ its table, clicks and drags in src/app/pyramid_view.rs.
 Demo states work in Pyramid as well when the settings folder picks it
 (`game = pyramid` in its settings.txt); `win` there plays the last King.
 
+## FreeCell
+
+Rules, solver, grading and the deal bank are in src/freecell.rs; the table
+in src/app/freecell_view.rs.
+
+- `N=1000 cargo test --release freecell_stats -- --ignored --nocapture`:
+  solver results and how many positions it takes to win, with the level
+  split from the cut-offs (`EASY_NODES`, `MEDIUM_NODES`). The levels depend
+  on the solver's search order, so changing the solver means regenerating
+  the bank.
+- `cargo test --release generate_freecell_bank -- --ignored --nocapture`
+  regenerates data/freecell.txt (400 deals per level).
+
 ## Art review sheets
 
 - `SHEET=/path/cards.png cargo test contact_sheet -- --ignored`: every card

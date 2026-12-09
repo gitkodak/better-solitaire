@@ -53,11 +53,12 @@ pub enum MenuCommand {
     DealAs(DealStyle),
     GameKlondike,
     GamePyramid,
+    GameFreeCell,
 }
 
 impl MenuCommand {
     /// Every command without a payload (`RageAs` is named per style).
-    const ALL: [MenuCommand; 22] = [
+    const ALL: [MenuCommand; 23] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -80,6 +81,7 @@ impl MenuCommand {
         MenuCommand::Records,
         MenuCommand::GameKlondike,
         MenuCommand::GamePyramid,
+        MenuCommand::GameFreeCell,
     ];
 
     /// The difficulty a level command selects.
@@ -130,6 +132,7 @@ impl MenuCommand {
             MenuCommand::Records => "records",
             MenuCommand::GameKlondike => "game_klondike",
             MenuCommand::GamePyramid => "game_pyramid",
+            MenuCommand::GameFreeCell => "game_freecell",
         }
     }
 
@@ -208,6 +211,7 @@ mod native {
             let games = vec![
                 (GameKind::Klondike, check(C::GameKlondike, "Klondike", true)),
                 (GameKind::Pyramid, check(C::GamePyramid, "Pyramid", false)),
+                (GameKind::FreeCell, check(C::GameFreeCell, "FreeCell", false)),
             ];
             let draw_one = check(C::DrawOne, "Draw 1", true);
             let draw_three = check(C::DrawThree, "Draw 3", false);
@@ -234,6 +238,7 @@ mod native {
                     &sep(),
                     &games[0].1,
                     &games[1].1,
+                    &games[2].1,
                     &sep(),
                     &draw_one,
                     &draw_three,

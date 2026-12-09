@@ -7,6 +7,8 @@ Pick a game from the menu in the toolbar (or the Game menu on a Mac):
 - **Klondike**: the classic. Build the four suits up from Ace to King.
 - **Pyramid**: clear a pyramid of cards by pairing cards that add up to 13.
   See **Pyramid** below.
+- **FreeCell**: every card face up, four free cells to work with. See
+  **FreeCell** below.
 
 Like the other choices, it applies to your next game, or straight away if you
 have not moved yet.
@@ -84,6 +86,29 @@ straight away. Click a King to remove it.
 Hint, Undo, Am I stuck?, the trash can, rage quit and records all work in
 Pyramid too, and Easy, Medium and Hard deals are always winnable.
 
+## FreeCell
+
+All 52 cards are dealt face up into eight columns. Above them are four
+**free cells** (on the left) and the four **foundations** (on the right).
+
+- Build the foundations up by suit, Ace to King, as in Klondike.
+- In the columns, build down in alternating colors (a red 6 on a black 7).
+- Each free cell holds any one card, for as long as you like.
+- Any card can go into an empty column.
+- You can move a run of cards together if there is room to do it one card
+  at a time through the free cells and empty columns: each empty free cell
+  adds one card, and each empty column doubles it.
+- Cards nothing else could be built on go up to the foundations by
+  themselves. When everything left is in order, the rest goes up too.
+
+Click a card (or the top of a run) to send it to the best place: a
+foundation, a card to build on, an empty column, then a free cell. Or drag
+it where you want it.
+
+Almost every FreeCell deal can be won, so Easy, Medium and Hard differ in
+how much planning a deal takes. There are no surprise trash-can deals in
+FreeCell.
+
 ## Moving cards
 
 - **Click** a card to send it to the best spot: its foundation if it fits
@@ -120,7 +145,7 @@ Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
 ## Records
 
 The game keeps your records separately for each level and for each game
-(Klondike draw 1, Klondike draw 3, and Pyramid): games played and won, your win rate, your current and best winning
+(Klondike draw 1, Klondike draw 3, Pyramid, and FreeCell): games played and won, your win rate, your current and best winning
 streaks, and your best time, fewest moves, and highest score (from wins).
 
 Beat a record and the win box shows a gold ribbon for it. Your first win at a
@@ -144,6 +169,9 @@ In Klondike:
 - Turning the waste back over: -100 in draw 1, -20 in draw 3
 - Time: -2 points every 10 seconds
 - Winning in 30 seconds or more earns a time bonus
+
+In FreeCell, each card to a foundation earns +10, with the same time
+penalty and win bonus.
 
 In Pyramid:
 
@@ -212,8 +240,8 @@ game was already lost (or never winnable at all).
 On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
-- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Records, Klondike
-  or Pyramid, Draw 1 or Draw 3 (Klondike), and the difficulty level.
+- **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Records, Klondike,
+  Pyramid or FreeCell, Draw 1 or Draw 3 (Klondike), and the difficulty level.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
@@ -274,6 +302,6 @@ produces the same deal.
 
 ## Coming soon
 
-- **More games**, such as Spider and FreeCell.
+- **More games**, such as Spider.
 - **Your own picture on the card backs.**
 - **More ways to rage quit.**

@@ -82,7 +82,15 @@
   after-the-fact verdicts, trash can, rage quit and records. Easy, Medium
   and Hard from a bank of 400 graded deals each (data/pyramid.txt), plus
   100 proven unwinnable for surprises
-- Game choice (Klondike or Pyramid) in the toolbar and Game menu; time,
+- **FreeCell**: eight face-up columns, four free cells, supermoves sized
+  by free cells and empty columns, safe cards up automatically and the rest
+  once everything is in order. Click sends a card or run to the best spot;
+  drag works too. Best-first solver over canonical positions (about 99% of
+  random deals settled within 200k positions); levels by how much search a
+  deal takes (data/freecell.txt, 400 per level). Hints, Am I stuck?,
+  verdicts, rage quits, deal styles, records. No surprise trash-can deals
+  (unwinnable FreeCell deals are too rare to pool)
+- Game choice (Klondike, Pyramid or FreeCell) in the toolbar and Game menu; time,
   moves, score and deal number in a status bar along the bottom
 - **Deal styles**: Classic, Dealer's hands (cards pitched with a spin),
   UFO (hovers over each spot and beams the card down), 52-card pickup (all
@@ -103,8 +111,8 @@
 - **More rage quit variations**: seventeen so far; room for more
 - **More deal styles**: twelve so far; room for more
 - **More game types**: a small, curated set of other solitaires (not a
-  giant collection like AisleRiot). Pyramid is done; next candidates are
-  Spider (1, 2 and 4 suits), FreeCell, TriPeaks, Yukon. Each needs its own rules, layout and
+  giant collection like AisleRiot). Pyramid and FreeCell are done; next
+  candidates are Spider (1, 2 and 4 suits), TriPeaks, Yukon. Each needs its own rules, layout and
   hint logic; the solver, winnability and difficulty grading would be
   adapted per game where it makes sense (FreeCell deals are almost always
   winnable, Spider and Yukon need their own solvers)

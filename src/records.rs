@@ -33,10 +33,11 @@ pub enum Mode {
     Draw1,
     Draw3,
     Pyramid,
+    FreeCell,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Draw1, Mode::Draw3, Mode::Pyramid];
+    pub const ALL: [Mode; 4] = [Mode::Draw1, Mode::Draw3, Mode::Pyramid, Mode::FreeCell];
 
     pub fn klondike(draw: DrawMode) -> Mode {
         match draw {
@@ -50,6 +51,7 @@ impl Mode {
             Mode::Draw1 => "Klondike draw 1",
             Mode::Draw3 => "Klondike draw 3",
             Mode::Pyramid => "Pyramid",
+            Mode::FreeCell => "FreeCell",
         }
     }
 
@@ -59,6 +61,7 @@ impl Mode {
             Mode::Draw1 => "Draw 1",
             Mode::Draw3 => "Draw 3",
             Mode::Pyramid => "Pyramid",
+            Mode::FreeCell => "FreeCell",
         }
     }
 }
@@ -83,7 +86,8 @@ pub struct Records {
 }
 
 // Stable names for the file ("draw1" and "draw3" predate Pyramid).
-const MODES: [(Mode, &str); 3] = [(Mode::Draw1, "draw1"), (Mode::Draw3, "draw3"), (Mode::Pyramid, "pyramid")];
+const MODES: [(Mode, &str); 4] =
+    [(Mode::Draw1, "draw1"), (Mode::Draw3, "draw3"), (Mode::Pyramid, "pyramid"), (Mode::FreeCell, "freecell")];
 const LEVELS: [(Difficulty, &str); 4] = [
     (Difficulty::Easy, "easy"),
     (Difficulty::Medium, "medium"),

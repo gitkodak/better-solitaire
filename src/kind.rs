@@ -4,15 +4,17 @@
 pub enum GameKind {
     Klondike,
     Pyramid,
+    FreeCell,
 }
 
 impl GameKind {
-    pub const ALL: [GameKind; 2] = [GameKind::Klondike, GameKind::Pyramid];
+    pub const ALL: [GameKind; 3] = [GameKind::Klondike, GameKind::Pyramid, GameKind::FreeCell];
 
     pub fn name(self) -> &'static str {
         match self {
             GameKind::Klondike => "Klondike",
             GameKind::Pyramid => "Pyramid",
+            GameKind::FreeCell => "FreeCell",
         }
     }
 
@@ -20,6 +22,7 @@ impl GameKind {
         match self {
             GameKind::Klondike => "The classic: build the four suits up from Ace to King.",
             GameKind::Pyramid => "Clear the pyramid by pairing cards that add up to 13. Kings go alone.",
+            GameKind::FreeCell => "Every card face up, four free cells to work with. Almost every deal can be won.",
         }
     }
 
@@ -28,6 +31,7 @@ impl GameKind {
         match self {
             GameKind::Klondike => "klondike",
             GameKind::Pyramid => "pyramid",
+            GameKind::FreeCell => "freecell",
         }
     }
 
