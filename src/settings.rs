@@ -11,6 +11,7 @@ use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
 use crate::kind::GameKind;
 use crate::rage::Style as RageStyle;
+use crate::spider::Suits;
 
 /// How a custom picture covers the table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +48,7 @@ pub enum Table {
 pub struct Settings {
     pub game: GameKind,
     pub draw_mode: DrawMode,
+    pub spider_suits: Suits,
     pub difficulty: Difficulty,
     pub card_w: f32,
     pub anim_ms: f32,
@@ -74,6 +76,7 @@ impl Default for Settings {
         Settings {
             game: GameKind::Klondike,
             draw_mode: DrawMode::One,
+            spider_suits: Suits::One,
             difficulty: Difficulty::Medium,
             card_w: 100.0,
             anim_ms: 180.0,
@@ -169,6 +172,7 @@ impl Settings {
         if let Some(last) = self.rage_last {
             out.push_str(&format!("rage_last = {}\n", last.id()));
         }
+        out.push_str(&format!("spider_suits = {}\n", self.spider_suits.id()));
         out.push_str(&format!("deal = {}\n", self.deal.map_or("surprise", |d| d.id())));
         let bag: Vec<&str> = self.deal_bag.iter().map(|s| s.id()).collect();
         out.push_str(&format!("deal_bag = {}\n", bag.join(",")));
@@ -188,6 +192,7 @@ impl Settings {
             let (key, value) = (key.trim(), value.trim());
             match key {
                 "game" => s.game = GameKind::from_id(value).unwrap_or(s.game),
+                "spider_suits" => s.spider_suits = Suits::from_id(value).unwrap_or(s.spider_suits),
                 "draw" => match value {
                     "1" => s.draw_mode = DrawMode::One,
                     "3" => s.draw_mode = DrawMode::Three,
@@ -296,6 +301,7 @@ mod tests {
         Settings {
             game: GameKind::Pyramid,
             draw_mode: DrawMode::Three,
+            spider_suits: Suits::Four,
             difficulty: Difficulty::Hard,
             card_w: 137.5,
             anim_ms: 0.0,

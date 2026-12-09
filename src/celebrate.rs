@@ -246,7 +246,8 @@ impl Celebration {
     pub fn new(style: Style, setup: Setup) -> Self {
         let mut flyers = Vec::with_capacity(52);
         // Round-robin from the top: every king, then every queen, ...
-        for depth in 0..13 {
+        let deepest = setup.foundations.iter().map(|(cards, _)| cards.len()).max().unwrap_or(0);
+        for depth in 0..deepest {
             for (f, (cards, center)) in setup.foundations.iter().enumerate() {
                 if let Some(&card) = cards.len().checked_sub(depth + 1).and_then(|i| cards.get(i)) {
                     let at = flyers.len() as f32 * style.interval();

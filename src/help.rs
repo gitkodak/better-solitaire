@@ -54,11 +54,15 @@ pub enum MenuCommand {
     GameKlondike,
     GamePyramid,
     GameFreeCell,
+    GameSpider,
+    SpiderOne,
+    SpiderTwo,
+    SpiderFour,
 }
 
 impl MenuCommand {
     /// Every command without a payload (`RageAs` is named per style).
-    const ALL: [MenuCommand; 23] = [
+    const ALL: [MenuCommand; 27] = [
         MenuCommand::Help,
         MenuCommand::About,
         MenuCommand::Settings,
@@ -82,6 +86,10 @@ impl MenuCommand {
         MenuCommand::GameKlondike,
         MenuCommand::GamePyramid,
         MenuCommand::GameFreeCell,
+        MenuCommand::GameSpider,
+        MenuCommand::SpiderOne,
+        MenuCommand::SpiderTwo,
+        MenuCommand::SpiderFour,
     ];
 
     /// The difficulty a level command selects.
@@ -133,6 +141,10 @@ impl MenuCommand {
             MenuCommand::GameKlondike => "game_klondike",
             MenuCommand::GamePyramid => "game_pyramid",
             MenuCommand::GameFreeCell => "game_freecell",
+            MenuCommand::GameSpider => "game_spider",
+            MenuCommand::SpiderOne => "spider_one",
+            MenuCommand::SpiderTwo => "spider_two",
+            MenuCommand::SpiderFour => "spider_four",
         }
     }
 
@@ -157,6 +169,7 @@ mod native {
     use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
     use crate::kind::GameKind;
+    use crate::spider::Suits;
     use eframe::egui;
     use muda::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
     use std::sync::mpsc;
@@ -179,8 +192,9 @@ mod native {
         draw_three: CheckMenuItem,
         levels: Vec<(Difficulty, CheckMenuItem)>,
         games: Vec<(GameKind, CheckMenuItem)>,
+        suits: Vec<(Suits, CheckMenuItem)>,
         /// Last state pushed to AppKit, so it is only touched on change.
-        shown: Option<(bool, bool, GameKind, DrawMode, Difficulty)>,
+        shown: Option<(bool, bool, GameKind, DrawMode, Suits, Difficulty)>,
     }
 
     impl NativeMenu {
@@ -212,6 +226,12 @@ mod native {
                 (GameKind::Klondike, check(C::GameKlondike, "Klondike", true)),
                 (GameKind::Pyramid, check(C::GamePyramid, "Pyramid", false)),
                 (GameKind::FreeCell, check(C::GameFreeCell, "FreeCell", false)),
+                (GameKind::Spider, check(C::GameSpider, "Spider", false)),
+            ];
+            let suits = vec![
+                (Suits::One, check(C::SpiderOne, "Spider: 1 Suit", true)),
+                (Suits::Two, check(C::SpiderTwo, "Spider: 2 Suits", false)),
+                (Suits::Four, check(C::SpiderFour, "Spider: 4 Suits", false)),
             ];
             let draw_one = check(C::DrawOne, "Draw 1", true);
             let draw_three = check(C::DrawThree, "Draw 3", false);
@@ -239,9 +259,13 @@ mod native {
                     &games[0].1,
                     &games[1].1,
                     &games[2].1,
+                    &games[3].1,
                     &sep(),
                     &draw_one,
                     &draw_three,
+                    &suits[0].1,
+                    &suits[1].1,
+                    &suits[2].1,
                     &sep(),
                     &levels[0].1,
                     &levels[1].1,
@@ -303,7 +327,7 @@ mod native {
                     ctx.request_repaint();
                 }
             })));
-            Some(NativeMenu { _menu: menu, rx, undo, stuck, draw_one, draw_three, levels, games, shown: None })
+            Some(NativeMenu { _menu: menu, rx, undo, stuck, draw_one, draw_three, levels, games, suits, shown: None })
         }
 
         pub fn poll(&self) -> Option<MenuCommand> {
@@ -311,8 +335,8 @@ mod native {
         }
 
         /// Keeps enabled and checked states in step with the game.
-        pub fn sync(&mut self, can_undo: bool, can_ask_stuck: bool, game: GameKind, draw: DrawMode, level: Difficulty) {
-            let state = (can_undo, can_ask_stuck, game, draw, level);
+        pub fn sync(&mut self, can_undo: bool, can_ask_stuck: bool, game: GameKind, draw: DrawMode, spider: Suits, level: Difficulty) {
+            let state = (can_undo, can_ask_stuck, game, draw, spider, level);
             if self.shown == Some(state) {
                 return;
             }
@@ -323,6 +347,10 @@ mod native {
             // Draw 1 / Draw 3 are Klondike's.
             self.draw_one.set_enabled(game == GameKind::Klondike);
             self.draw_three.set_enabled(game == GameKind::Klondike);
+            for (s, item) in &self.suits {
+                item.set_checked(*s == spider);
+                item.set_enabled(game == GameKind::Spider);
+            }
             self.stuck.set_enabled(can_ask_stuck);
             for (d, item) in &self.levels {
                 item.set_checked(*d == level);

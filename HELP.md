@@ -9,6 +9,8 @@ Pick a game from the menu in the toolbar (or the Game menu on a Mac):
   See **Pyramid** below.
 - **FreeCell**: every card face up, four free cells to work with. See
   **FreeCell** below.
+- **Spider**: two decks, ten columns; build each suit from King down to
+  Ace to clear it. See **Spider** below.
 
 Like the other choices, it applies to your next game, or straight away if you
 have not moved yet.
@@ -109,6 +111,32 @@ Almost every FreeCell deal can be won, so Easy, Medium and Hard differ in
 how much planning a deal takes. There are no surprise trash-can deals in
 FreeCell.
 
+## Spider
+
+Spider uses two decks (104 cards), in 1, 2 or 4 suits: pick with **Suits**
+in the toolbar (or the Game menu on a Mac). One suit is the gentlest; four
+suits is hard.
+
+- Ten columns are dealt 54 cards, only the top card of each face up. The
+  other 50 wait in the **stock**, top left.
+- Any card can go on the next higher card, whatever its suit. But only a
+  run in **one suit** (like 9, 8, 7 of hearts) moves together.
+- Any card or one-suit run can go into an empty column.
+- A face-down card turns over when it is uncovered.
+- Build a full run of one suit from King down to Ace and it clears off the
+  table. **Clear all eight runs to win.**
+- Click the stock to deal ten more cards, one onto every column. You can
+  only deal when no column is empty. Five deals in all.
+
+Click a card (with the cards on top of it, if they are a one-suit run) to
+move it where it fits best: onto a card of the same suit if possible, then
+onto any card that fits, then an empty column. Or drag it.
+
+Easy, Medium and Hard are always winnable with 1 or 2 suits. Four-suit
+deals are too hard for the game's solver to prove, so 4 suits always deals
+at random (hints are best guesses there). There are no surprise trash-can
+deals in Spider.
+
 ## Moving cards
 
 - **Click** a card to send it to the best spot: its foundation if it fits
@@ -145,7 +173,8 @@ Roughly 9 in 10 draw-1 deals are winnable; draw-3 has more losers.
 ## Records
 
 The game keeps your records separately for each level and for each game
-(Klondike draw 1, Klondike draw 3, Pyramid, and FreeCell): games played and won, your win rate, your current and best winning
+(Klondike draw 1, Klondike draw 3, Pyramid, FreeCell, and Spider with 1, 2
+or 4 suits): games played and won, your win rate, your current and best winning
 streaks, and your best time, fewest moves, and highest score (from wins).
 
 Beat a record and the win box shows a gold ribbon for it. Your first win at a
@@ -172,6 +201,9 @@ In Klondike:
 
 In FreeCell, each card to a foundation earns +10, with the same time
 penalty and win bonus.
+
+In Spider, each card turned over earns +5 and each run cleared +100, with
+the same time penalty and win bonus.
 
 In Pyramid:
 
@@ -241,7 +273,8 @@ On a Mac, everything lives in the menu bar at the top of the screen:
 
 - **Better Solitaire**: About, Settings, Hide, Quit.
 - **Game**: New Game, Undo, Hint, Rage Quit, Am I Stuck?, Records, Klondike,
-  Pyramid or FreeCell, Draw 1 or Draw 3 (Klondike), and the difficulty level.
+  Pyramid, FreeCell or Spider, Draw 1 or Draw 3 (Klondike), Spider's
+  suits, and the difficulty level.
 - **View**: Appearance, Larger Cards, Smaller Cards.
 - **Help**: this help.
 
@@ -302,6 +335,6 @@ produces the same deal.
 
 ## Coming soon
 
-- **More games**, such as Spider.
+- **More games**, such as TriPeaks.
 - **Your own picture on the card backs.**
 - **More ways to rage quit.**

@@ -135,6 +135,20 @@ in src/app/freecell_view.rs.
 - `cargo test --release generate_freecell_bank -- --ignored --nocapture`
   regenerates data/freecell.txt (400 deals per level).
 
+## Spider
+
+Rules, solver, grading and the deal bank are in src/spider.rs; the table in
+src/app/spider_view.rs.
+
+- `SUITS=2 N=120 BUDGET=200000 cargo test --release spider_stats -- --ignored --nocapture`:
+  how many deals the solver proves, and the search effort spread that sets
+  the level cut-offs (per suit count, in `cutoffs`).
+- `cargo test --release generate_spider_bank -- --ignored --nocapture`
+  regenerates data/spider.txt (300 per level, 1 and 2 suits; four threads,
+  as each search can hold a lot of positions). Four suits is skipped: the
+  solver cannot prove those deals yet. The solver skips moves that rarely
+  help, so it never calls a deal unwinnable unless no move exists at all.
+
 ## Art review sheets
 
 - `SHEET=/path/cards.png cargo test contact_sheet -- --ignored`: every card

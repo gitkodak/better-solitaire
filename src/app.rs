@@ -3,6 +3,7 @@
 
 mod freecell_view;
 mod pyramid_view;
+mod spider_view;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +34,7 @@ use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
 use crate::picture;
 use crate::scoring;
+use crate::spider::{self, Suits};
 use crate::settings::{self, PictureMode, Settings, Table};
 use crate::solver::{self, Action, Fate, Line, Verdict, ordinal};
 
@@ -455,6 +457,13 @@ pub struct SolitaireApp {
     fc_drag: Option<(freecell::Loc, usize, Vec2)>,
     fc_hint_job: Option<freecell_view::FcHintJob>,
     fc_hint: Option<(freecell::Move, Instant)>,
+    /// Spider's state, the suit count for the next deal, a dragged run
+    /// (column, first card, where it was grabbed), and Spider hints.
+    sp: spider::Game,
+    spider_suits: Suits,
+    sp_drag: Option<(usize, usize, Vec2)>,
+    sp_hint_job: Option<spider_view::SpHintJob>,
+    sp_hint: Option<(spider::Act, Instant)>,
     /// Mode for the next deal; can differ from the current game's mode.
     draw_mode: DrawMode,
     /// Level for the next deal, and the level of the deal being played.
@@ -719,6 +728,30 @@ fn demo_win_board() -> Board {
     b
 }
 
+/// Spider one move from a win: seven runs cleared, the last one split.
+fn demo_spider_win_board() -> spider::Board {
+    let mut b = spider::Board::default();
+    for r in 0..7u8 {
+        b.done.push(
+            (1..=13)
+                .map(|rank| {
+                    let mut c = Card::new(rank, Suit::Spades).up();
+                    c.copy = r;
+                    c
+                })
+                .collect(),
+        );
+    }
+    let card = |rank| {
+        let mut c = Card::new(rank, Suit::Spades).up();
+        c.copy = 7;
+        c
+    };
+    b.cols[0] = (2..=13).rev().map(card).collect();
+    b.cols[1] = vec![card(1)];
+    b
+}
+
 /// FreeCell with only the Kings left, in order, to finish by itself.
 fn demo_freecell_win_board() -> freecell::Board {
     let mut b = freecell::Board::default();
@@ -767,11 +800,19 @@ impl SolitaireApp {
             fc = freecell::Game::new(seed);
             game_difficulty = level;
         }
+        let spider_suits = saved.spider_suits;
+        let mut sp = spider::Game::new(1, spider_suits);
+        if kind == GameKind::Spider {
+            let (seed, level) = spider::deal_for(spider_suits, difficulty, &mut rng, 0);
+            sp = spider::Game::new(seed, spider_suits);
+            game_difficulty = level;
+        }
         // A particular deal for the first game (Classic: its level is unknown).
         if let Some(seed) = std::env::var("BETTER_SOLITAIRE_DEAL").ok().and_then(|v| v.parse::<u64>().ok()) {
             game = Game::new(seed, draw_mode);
             pyr = pyramid::Game::new(seed);
             fc = freecell::Game::new(seed);
+            sp = spider::Game::new(seed, spider_suits);
             game_difficulty = Difficulty::Classic;
         }
         match demo.as_str() {
@@ -779,6 +820,7 @@ impl SolitaireApp {
                 game.board = demo_win_board();
                 pyr.board = demo_pyramid_win_board();
                 fc.board = demo_freecell_win_board();
+                sp.board = demo_spider_win_board();
             }
             // "Am I stuck?" already unlocked.
             "stuck" => {
@@ -802,6 +844,11 @@ impl SolitaireApp {
             fc_drag: None,
             fc_hint_job: None,
             fc_hint: None,
+            sp,
+            spider_suits,
+            sp_drag: None,
+            sp_hint_job: None,
+            sp_hint: None,
             difficulty,
             game_difficulty,
             draw_mode,
@@ -844,6 +891,7 @@ impl SolitaireApp {
                 GameKind::Klondike => RecordMode::klondike(draw_mode),
                 GameKind::Pyramid => RecordMode::Pyramid,
                 GameKind::FreeCell => RecordMode::FreeCell,
+                GameKind::Spider => RecordMode::spider(spider_suits),
             },
             confirm_reset: false,
             trash: None,
@@ -858,7 +906,7 @@ impl SolitaireApp {
             stuck_job: None,
             demo_rage: demo.starts_with("rage"),
             demo_abandon: demo == "abandon",
-            demo_pyr_win: demo == "win" && kind == GameKind::Pyramid,
+            demo_pyr_win: demo == "win" && matches!(kind, GameKind::Pyramid | GameKind::Spider),
             show_help: demo == "help",
             show_about: demo == "about",
             show_appearance: demo == "appearance",
@@ -885,6 +933,7 @@ impl SolitaireApp {
             GameKind::Klondike => self.game.board.is_won(),
             GameKind::Pyramid => self.pyr.board.is_won(),
             GameKind::FreeCell => self.fc.board.is_won(),
+            GameKind::Spider => self.sp.board.is_won(),
         }
     }
 
@@ -893,6 +942,7 @@ impl SolitaireApp {
             GameKind::Klondike => self.game.moves,
             GameKind::Pyramid => self.pyr.moves,
             GameKind::FreeCell => self.fc.moves,
+            GameKind::Spider => self.sp.moves,
         }
     }
 
@@ -901,6 +951,7 @@ impl SolitaireApp {
             GameKind::Klondike => self.game.seed,
             GameKind::Pyramid => self.pyr.seed,
             GameKind::FreeCell => self.fc.seed,
+            GameKind::Spider => self.sp.seed,
         }
     }
 
@@ -910,6 +961,7 @@ impl SolitaireApp {
             GameKind::Klondike => self.game.score,
             GameKind::Pyramid => self.pyr.score,
             GameKind::FreeCell => self.fc.score,
+            GameKind::Spider => self.sp.score,
         }
     }
 
@@ -918,6 +970,7 @@ impl SolitaireApp {
             GameKind::Klondike => self.game.can_undo(),
             GameKind::Pyramid => self.pyr.can_undo(),
             GameKind::FreeCell => self.fc.can_undo(),
+            GameKind::Spider => self.sp.can_undo(),
         }
     }
 
@@ -926,6 +979,7 @@ impl SolitaireApp {
             GameKind::Klondike => RecordMode::klondike(self.game.draw_mode),
             GameKind::Pyramid => RecordMode::Pyramid,
             GameKind::FreeCell => RecordMode::FreeCell,
+            GameKind::Spider => RecordMode::spider(self.sp.suits),
         }
     }
 
@@ -935,6 +989,7 @@ impl SolitaireApp {
             GameKind::Klondike => fit_card_width(self.card_w, self.board_area),
             GameKind::Pyramid => pyramid_view::fit_width(self.card_w, self.board_area),
             GameKind::FreeCell => freecell_view::fit_width(self.card_w, self.board_area),
+            GameKind::Spider => spider_view::fit_width(self.card_w, self.board_area),
         }
     }
 
@@ -959,6 +1014,7 @@ impl SolitaireApp {
                     .collect()
             }
             GameKind::FreeCell => self.fc_cards(),
+            GameKind::Spider => self.sp_cards(),
         }
     }
 
@@ -966,6 +1022,7 @@ impl SolitaireApp {
         Settings {
             game: self.kind,
             draw_mode: self.draw_mode,
+            spider_suits: self.spider_suits,
             difficulty: self.difficulty,
             card_w: self.card_w,
             anim_ms: self.anim_ms,
@@ -1034,6 +1091,15 @@ impl SolitaireApp {
             });
             return rx;
         }
+        if self.playing == GameKind::Spider {
+            let line = self.sp.line();
+            let dealt_winnable =
+                self.game_difficulty != Difficulty::Classic && line[0] == spider::Board::deal(self.sp.seed, self.sp.suits);
+            std::thread::spawn(move || {
+                let _ = tx.send(spider::fate(&line, dealt_winnable, None));
+            });
+            return rx;
+        }
         if self.playing == GameKind::FreeCell {
             let line = self.fc.line();
             let dealt_winnable = self.game_difficulty != Difficulty::Classic && line[0] == freecell::Game::new(self.fc.seed).board;
@@ -1077,6 +1143,12 @@ impl SolitaireApp {
                 let board = self.pyr.board.clone();
                 std::thread::spawn(move || {
                     let _ = tx.send(pyramid::solve(&board, budget, None).verdict);
+                });
+            }
+            GameKind::Spider => {
+                let board = self.sp.board.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(spider::solve(&board, spider::BUDGET, None).verdict);
                 });
             }
             GameKind::FreeCell => {
@@ -1184,6 +1256,7 @@ impl SolitaireApp {
             GameKind::Klondike => deal_for(self.draw_mode, self.difficulty, &mut self.rng, last),
             GameKind::Pyramid => pyramid::deal_for(self.difficulty, &mut self.rng, last),
             GameKind::FreeCell => freecell::deal_for(self.difficulty, &mut self.rng, last),
+            GameKind::Spider => spider::deal_for(self.spider_suits, self.difficulty, &mut self.rng, last),
         };
         let roll_surprise = !std::mem::take(&mut self.force_real)
             && level != Difficulty::Classic
@@ -1194,6 +1267,8 @@ impl SolitaireApp {
                 GameKind::Pyramid => pyramid::pick_unwinnable(&mut self.rng),
                 // Unwinnable FreeCell deals are too rare to keep a pool of.
                 GameKind::FreeCell => None,
+                // Spider deals cannot be proven unwinnable (yet).
+                GameKind::Spider => None,
             })
             .flatten();
         if let Some(s) = surprise {
@@ -1206,10 +1281,12 @@ impl SolitaireApp {
             GameKind::Klondike => self.game = Game::new(seed, self.draw_mode),
             GameKind::Pyramid => self.pyr = pyramid::Game::new(seed),
             GameKind::FreeCell => self.fc = freecell::Game::new(seed),
+            GameKind::Spider => self.sp = spider::Game::new(seed, self.spider_suits),
         }
         self.pyr_sel = None;
         self.pyr_drag = None;
         self.fc_drag = None;
+        self.sp_drag = None;
         self.game_difficulty = level;
         self.trash = None;
         self.midgame_rolled = false;
@@ -1232,6 +1309,7 @@ impl SolitaireApp {
         }
         self.cancel_pyr_hint();
         self.cancel_fc_hint();
+        self.cancel_sp_hint();
         self.hint = None;
         self.hint_note = None;
     }
@@ -1243,6 +1321,10 @@ impl SolitaireApp {
         }
         if self.playing == GameKind::FreeCell {
             self.request_fc_hint();
+            return;
+        }
+        if self.playing == GameKind::Spider {
+            self.request_sp_hint();
             return;
         }
         if self.game.board.is_won() || self.hint_job.is_some() || self.rage.is_some() || self.trash.is_some() {
@@ -1411,6 +1493,7 @@ impl SolitaireApp {
         self.pyr_sel = None;
         self.pyr_drag = None;
         self.fc_drag = None;
+        self.sp_drag = None;
         self.deal = None;
         let cards = self.table_cards().into_iter().map(|(c, r)| (key(c), c.face_up, r)).collect();
         self.trash = Some((TrashCan::new(cards, self.board_area, self.card_w_now()), reason));
@@ -1551,6 +1634,22 @@ impl SolitaireApp {
                     }
                 }
             }
+            GameKind::Spider => {
+                let layout = self.sp_layout();
+                let rects = self.sp_card_rects(&layout);
+                let from = layout.slot(spider_view::Place::Stock);
+                let b = &self.sp.board;
+                for row in 0..6 {
+                    for col in &b.cols {
+                        if let Some(c) = col.get(row) {
+                            cards.push(dealt(c, from, rects[&key(*c)]));
+                        }
+                    }
+                }
+                if style.moves_whole_deck() {
+                    cards.extend(b.stock.iter().rev().map(|c| dealt(c, from, rects[&key(*c)])));
+                }
+            }
         }
         let speed = (self.anim_ms / 180.0).max(0.25);
         let seed = self.rng.next_u64();
@@ -1576,6 +1675,9 @@ impl SolitaireApp {
             }
             GameKind::FreeCell => {
                 self.fc_perform(&[], |g| g.undo());
+            }
+            GameKind::Spider => {
+                self.sp_perform(&[], |g| g.undo());
             }
         }
     }
@@ -1665,6 +1767,7 @@ impl SolitaireApp {
         self.drag = None;
         self.pyr_drag = None;
         self.fc_drag = None;
+        self.sp_drag = None;
         self.pyr_sel = None;
         self.tweens.clear();
         self.celebration = None;
@@ -2053,6 +2156,7 @@ impl SolitaireApp {
                 GameKind::Klondike => self.layout().slot(PileId::Foundation(f)),
                 GameKind::Pyramid => self.pyr_layout().slot(pyramid_view::Place::Removed),
                 GameKind::FreeCell => self.fc_layout().slot(freecell::Loc::Found(f)),
+                GameKind::Spider => self.sp_layout().slot(spider_view::Place::Done(f)),
             };
             (foundations[f].clone(), slot.center() + origin.to_vec2())
         });
@@ -2148,7 +2252,7 @@ impl SolitaireApp {
             if ui.add_enabled(can_undo, egui::Button::new("Undo")).clicked() {
                 self.undo();
             }
-            let can_hint = !won && self.hint_job.is_none() && self.pyr_hint_job.is_none() && self.fc_hint_job.is_none() && !busy;
+            let can_hint = !won && self.hint_job.is_none() && self.pyr_hint_job.is_none() && self.fc_hint_job.is_none() && self.sp_hint_job.is_none() && !busy;
             if ui
                 .add_enabled(can_hint, egui::Button::new("Hint"))
                 .on_hover_text("Suggest a move (H)")
@@ -2195,6 +2299,16 @@ impl SolitaireApp {
             if kind != self.kind {
                 self.set_kind(kind);
             }
+            if self.kind == GameKind::Spider {
+                ui.label("Suits");
+                let mut suits = self.spider_suits;
+                for s in Suits::ALL {
+                    ui.selectable_value(&mut suits, s, s.id()).on_hover_text(s.name());
+                }
+                if suits != self.spider_suits {
+                    self.set_spider_suits(suits);
+                }
+            }
             if self.kind == GameKind::Klondike {
                 ui.label("Draw");
                 let mut mode = self.draw_mode;
@@ -2218,7 +2332,8 @@ impl SolitaireApp {
             if level != self.difficulty {
                 self.set_difficulty(level);
             }
-            let draw_differs = self.kind == GameKind::Klondike && self.draw_mode != self.game.draw_mode;
+            let draw_differs = (self.kind == GameKind::Klondike && self.draw_mode != self.game.draw_mode)
+                || (self.kind == GameKind::Spider && self.spider_suits != self.sp.suits);
             if self.kind != self.playing || draw_differs || self.difficulty != self.game_difficulty {
                 ui.weak("(next game)");
             }
@@ -2343,6 +2458,22 @@ impl SolitaireApp {
             }
         } else if self.deal.is_some() {
             // Hands off while the cards are still coming in.
+        } else if self.rage.is_none() && self.playing == GameKind::Spider {
+            let layout = self.sp_layout();
+            if response.drag_started() {
+                if let Some(p) = ctx.input(|i| i.pointer.press_origin()) {
+                    self.sp_begin_drag(&layout, p);
+                }
+            }
+            if response.drag_stopped() {
+                if let (Some((from, idx, grab)), Some(p)) = (self.sp_drag.take(), pointer) {
+                    self.sp_drop(&layout, from, idx, grab, p);
+                }
+            } else if response.clicked() {
+                if let Some(p) = response.interact_pointer_pos() {
+                    self.sp_click(&layout, p);
+                }
+            }
         } else if self.rage.is_none() && self.playing == GameKind::FreeCell {
             let layout = self.fc_layout();
             if response.drag_started() {
@@ -2405,6 +2536,10 @@ impl SolitaireApp {
             GameKind::FreeCell => {
                 let shake = self.shake();
                 self.paint_freecell(&painter, &ctx, px, shake, pointer);
+            }
+            GameKind::Spider => {
+                let shake = self.shake();
+                self.paint_spider(&painter, &ctx, px, shake, pointer);
             }
         }
         if let Some(rage) = &self.rage {
@@ -2614,6 +2749,18 @@ impl SolitaireApp {
         }
     }
 
+    /// Spider's suit count for the next deal; straight away if nothing has
+    /// been played.
+    fn set_spider_suits(&mut self, suits: Suits) {
+        self.spider_suits = suits;
+        if self.kind == GameKind::Spider {
+            self.records_tab = RecordMode::spider(suits);
+        }
+        if self.playing == GameKind::Spider && self.moves() == 0 && self.sp.suits != suits && self.rage.is_none() {
+            self.new_game();
+        }
+    }
+
     /// The game for the next deal; straight away if nothing has been played.
     fn set_kind(&mut self, kind: GameKind) {
         self.kind = kind;
@@ -2621,6 +2768,7 @@ impl SolitaireApp {
             GameKind::Klondike => RecordMode::klondike(self.draw_mode),
             GameKind::Pyramid => RecordMode::Pyramid,
             GameKind::FreeCell => RecordMode::FreeCell,
+            GameKind::Spider => RecordMode::spider(self.spider_suits),
         };
         if self.moves() == 0 && self.playing != kind && self.rage.is_none() {
             self.new_game();
@@ -2653,6 +2801,10 @@ impl SolitaireApp {
             MenuCommand::GameKlondike => self.set_kind(GameKind::Klondike),
             MenuCommand::GamePyramid => self.set_kind(GameKind::Pyramid),
             MenuCommand::GameFreeCell => self.set_kind(GameKind::FreeCell),
+            MenuCommand::GameSpider => self.set_kind(GameKind::Spider),
+            MenuCommand::SpiderOne => self.set_spider_suits(Suits::One),
+            MenuCommand::SpiderTwo => self.set_spider_suits(Suits::Two),
+            MenuCommand::SpiderFour => self.set_spider_suits(Suits::Four),
             MenuCommand::DrawOne => self.set_draw_mode(DrawMode::One),
             MenuCommand::DrawThree => self.set_draw_mode(DrawMode::Three),
             MenuCommand::PreviewCelebration => {
@@ -3029,10 +3181,10 @@ impl eframe::App for SolitaireApp {
                 self.run_menu_command(ctx, cmd);
             }
             let can_undo = self.can_undo_game() && self.rage.is_none() && self.trash.is_none() && !self.won();
-            let (game, draw, level) = (self.kind, self.draw_mode, self.difficulty);
+            let (game, draw, suits, level) = (self.kind, self.draw_mode, self.spider_suits, self.difficulty);
             let can_ask = self.stuck_unlocked() && self.rage.is_none() && !self.won() && self.stuck_job.is_none();
             if let Some(menu) = &mut self.menu {
-                menu.sync(can_undo, can_ask, game, draw, level);
+                menu.sync(can_undo, can_ask, game, draw, suits, level);
             }
         }
         if !self.root_made_opaque {
@@ -3051,6 +3203,13 @@ impl eframe::App for SolitaireApp {
                 if self.playing == GameKind::Pyramid {
                     match pyramid::best_guess(&self.pyr.board) {
                         Some(act) => self.pyr.apply(act),
+                        None => break,
+                    };
+                    continue;
+                }
+                if self.playing == GameKind::Spider {
+                    match spider::best_guess(&self.sp.board) {
+                        Some(a) => self.sp.apply(a),
                         None => break,
                     };
                     continue;
@@ -3087,7 +3246,11 @@ impl eframe::App for SolitaireApp {
         }
         if self.demo_pyr_win && self.board_area.is_positive() && self.settled() {
             self.demo_pyr_win = false;
-            if let Some(act) = pyramid::best_guess(&self.pyr.board) {
+            if self.playing == GameKind::Spider {
+                if let Some(act) = spider::best_guess(&self.sp.board) {
+                    self.sp_perform(&[], |g| g.apply(act));
+                }
+            } else if let Some(act) = pyramid::best_guess(&self.pyr.board) {
                 self.pyr_perform(&[], |g| g.apply(act));
             }
         }
@@ -3113,6 +3276,7 @@ impl eframe::App for SolitaireApp {
         self.poll_hint(ctx);
         self.poll_pyr_hint(ctx);
         self.poll_fc_hint(ctx);
+        self.poll_sp_hint(ctx);
         // A hint is shown once the cards have landed; its time on screen
         // starts then.
         if !self.settled() {
@@ -3126,14 +3290,19 @@ impl eframe::App for SolitaireApp {
             if let Some(h) = &mut self.fc_hint {
                 h.1 = now;
             }
+            if let Some(h) = &mut self.sp_hint {
+                h.1 = now;
+            }
         }
         if self.hint.as_ref().is_some_and(|h| h.since.elapsed() > HINT_SHOW)
             || self.pyr_hint.is_some_and(|(_, since)| since.elapsed() > HINT_SHOW)
             || self.fc_hint.is_some_and(|(_, since)| since.elapsed() > HINT_SHOW)
+            || self.sp_hint.is_some_and(|(_, since)| since.elapsed() > HINT_SHOW)
         {
             self.hint = None;
             self.pyr_hint = None;
             self.fc_hint = None;
+            self.sp_hint = None;
             self.hint_note = None;
         }
         self.auto_complete_step(ctx);
@@ -3158,6 +3327,11 @@ impl eframe::App for SolitaireApp {
                     self.pyr.board.removed.iter().filter(|c| c.suit == Suit::ALL[f]).map(|c| key(*c)).collect()
                 }),
                 GameKind::FreeCell => std::array::from_fn(|f| self.fc.board.foundations[f].iter().map(|c| key(*c)).collect()),
+                // Spider's eight cleared runs, two to a stream.
+                GameKind::Spider => std::array::from_fn(|f| {
+                    let done = &self.sp.board.done;
+                    done.iter().skip(f).step_by(4).flatten().map(|c| key(*c)).collect()
+                }),
             };
             self.start_celebration(ctx, foundations);
         }

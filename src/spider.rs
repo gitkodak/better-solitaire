@@ -30,14 +30,6 @@ pub enum Suits {
 impl Suits {
     pub const ALL: [Suits; 3] = [Suits::One, Suits::Two, Suits::Four];
 
-    pub fn count(self) -> usize {
-        match self {
-            Suits::One => 1,
-            Suits::Two => 2,
-            Suits::Four => 4,
-        }
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Suits::One => "1 suit",

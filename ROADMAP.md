@@ -90,7 +90,16 @@
   deal takes (data/freecell.txt, 400 per level). Hints, Am I stuck?,
   verdicts, rage quits, deal styles, records. No surprise trash-can deals
   (unwinnable FreeCell deals are too rare to pool)
-- Game choice (Klondike, Pyramid or FreeCell) in the toolbar and Game menu; time,
+- **Spider** (1, 2 or 4 suits): two decks, ten columns, stock dealt ten at
+  a time while no column is empty, one-suit runs move together, King-to-Ace
+  runs clear. Click sends a card or run to the best spot (same suit first),
+  drag works too. Best-first solver over packed positions (copies and
+  column order ignored); proves every one-suit deal tried and about 55% of
+  two-suit deals, so Easy/Medium/Hard come from data/spider.txt (300 per
+  level) for 1 and 2 suits. Cards now carry a copy number for duplicates.
+  Deal shows are paced so 52- and 54-card deals take as long as 28-card
+  ones
+- Game choice (Klondike, Pyramid, FreeCell or Spider) in the toolbar and Game menu; time,
   moves, score and deal number in a status bar along the bottom
 - **Deal styles**: Classic, Dealer's hands (cards pitched with a spin),
   UFO (hovers over each spot and beams the card down), 52-card pickup (all
@@ -111,8 +120,8 @@
 - **More rage quit variations**: seventeen so far; room for more
 - **More deal styles**: twelve so far; room for more
 - **More game types**: a small, curated set of other solitaires (not a
-  giant collection like AisleRiot). Pyramid and FreeCell are done; next
-  candidates are Spider (1, 2 and 4 suits), TriPeaks, Yukon. Each needs its own rules, layout and
+  giant collection like AisleRiot). Pyramid, FreeCell and Spider are done;
+  next candidates are TriPeaks and Yukon. Each needs its own rules, layout and
   hint logic; the solver, winnability and difficulty grading would be
   adapted per game where it makes sense (FreeCell deals are almost always
   winnable, Spider and Yukon need their own solvers)
@@ -123,6 +132,9 @@
   phones, bundled fonts for the card art, app storage paths, a picture
   picker in place of the desktop file dialog, saving on pause, and no
   celebration overlay window (celebrations stay inside the screen)
+- **A stronger Spider solver**: four-suit deals are never proven winnable
+  yet (so 4 suits has no Easy/Medium/Hard, only random deals and best-guess
+  hints), and about 45% of two-suit deals go unproven
 - Reduce the solver's Unknown rate further. At 2M positions over 500 deals:
   draw-one 10%, draw-three 13% (down from 14% and 19% after the run-split
   pruning rule and restarts with perturbed move order)

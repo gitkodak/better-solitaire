@@ -143,6 +143,8 @@ pub struct DealShow {
     card_w: f32,
     /// Which side things come in from (-1 left, +1 right).
     side: f32,
+    /// How much of a step each card gets (1 for 28 cards or fewer).
+    pace: f32,
 }
 
 fn smoothstep(t: f32) -> f32 {
@@ -200,12 +202,16 @@ impl DealShow {
         if style == Style::Dog {
             cards.sort_by(|a, b| (a.to.center().x, a.to.center().y).partial_cmp(&(b.to.center().x, b.to.center().y)).unwrap_or(std::cmp::Ordering::Equal));
         }
-        let mut show = DealShow { style, started: Instant::now(), cards, paths: Vec::new(), rate: 1.0 / speed.max(0.05), area, card_w, side };
+        let pace = (28.0 / cards.len().max(1) as f32).min(1.0);
+        let mut show = DealShow { style, started: Instant::now(), cards, paths: Vec::new(), rate: 1.0 / speed.max(0.05), area, card_w, side, pace };
         let n = show.cards.len();
+        let pace = show.pace;
         let mut paths = Vec::with_capacity(n);
         for (i, d) in show.cards.iter().enumerate() {
             let (a, b) = (d.from.center(), d.to.center());
-            let k = i as f32;
+            // Steps between cards are set for a 28-card deal; bigger deals
+            // (FreeCell, Spider) go faster so the show takes as long.
+            let k = i as f32 * pace;
             let path = match style {
                 Style::Classic => Path { start: k * 0.054, dur: 0.18, from: a, c1: a.lerp(b, 0.33), c2: a.lerp(b, 0.66), turns: 0.0 },
                 Style::Hands => Path {
@@ -504,7 +510,7 @@ impl DealShow {
         let u = self.card_w;
         let enter = pos2(if self.side < 0.0 { self.area.left() - u * 3.0 } else { self.area.right() + u * 3.0 }, self.area.top() - u);
         let exit = pos2(if self.side < 0.0 { self.area.right() + u * 4.0 } else { self.area.left() - u * 4.0 }, self.area.top() - u * 2.0);
-        self.tour(t, UFO_IN, UFO_SLOT, enter, exit, &|i| self.cards[i].to.center() - vec2(0.0, u * 1.9))
+        self.tour(t, UFO_IN, UFO_SLOT * self.pace, enter, exit, &|i| self.cards[i].to.center() - vec2(0.0, u * 1.9))
     }
 
     fn paint_beams(&self, painter: &egui::Painter, t: f32) {
@@ -547,9 +553,9 @@ impl DealShow {
         let Some(first) = self.cards.first() else { return };
         let enter = pos2(self.area.left() - u * 3.0, dog_stop(first.to, u).y);
         let exit = pos2(self.area.right() + u * 4.0, dog_stop(self.cards[self.cards.len() - 1].to, u).y);
-        let body = self.tour(t, DOG_IN, DOG_SLOT, enter, exit, &|i| dog_stop(self.cards[i].to, u));
+        let body = self.tour(t, DOG_IN, DOG_SLOT * self.pace, enter, exit, &|i| dog_stop(self.cards[i].to, u));
         let n = self.cards.len();
-        let last_at = DOG_IN + (n - 1) as f32 * DOG_SLOT;
+        let last_at = DOG_IN + (n - 1) as f32 * DOG_SLOT * self.pace;
         let running = t < DOG_IN || t > last_at + 0.3;
         let pose = rage::DogPose {
             gallop: (t * if running { 22.0 } else { 14.0 }).sin() * if running { 1.0 } else { 0.5 },
@@ -572,7 +578,7 @@ impl DealShow {
         let u = self.card_w;
         let enter = self.area.right_bottom() + vec2(u, u);
         let exit = self.area.right_bottom() + vec2(u * 2.0, u * 2.0);
-        self.tour(t, WAND_IN, WAND_SLOT, enter, exit, &|i| self.cards[i].to.center() - vec2(0.0, u * 0.2))
+        self.tour(t, WAND_IN, WAND_SLOT * self.pace, enter, exit, &|i| self.cards[i].to.center() - vec2(0.0, u * 0.2))
     }
 
     fn paint_wand(&self, painter: &egui::Painter, t: f32) {
@@ -581,7 +587,7 @@ impl DealShow {
             return;
         }
         // A tap: the tip dips at the start of each card's slot.
-        let (_, f) = self.slot(t, WAND_IN, WAND_SLOT);
+        let (_, f) = self.slot(t, WAND_IN, WAND_SLOT * self.pace);
         let tip = self.wand_tip(t) + vec2(0.0, (f * PI).sin() * u * 0.12);
         let grip = tip + vec2(u * 1.4, u * 1.5);
         painter.line_segment([grip, tip], Stroke::new(u * 0.09, Color32::from_rgb(20, 20, 24)));
@@ -631,7 +637,7 @@ impl DealShow {
         }
         let pivot = cannon_pivot(self.area, u) + vec2(0.0, (1.0 - show) * u * 4.0);
         // Aim at the card being fired (or about to be).
-        let (i, _) = self.slot(t, CANNON_IN, CANNON_SLOT);
+        let (i, _) = self.slot(t, CANNON_IN, CANNON_SLOT * self.pace);
         let target = self.paths.get(i).map_or(pivot - vec2(0.0, u), |p| p.c1);
         let aim = (target - pivot).normalized();
         let since = self.paths.get(i).map_or(1.0, |p| t - p.start);
@@ -893,6 +899,22 @@ mod tests {
                 }
             }
             s.paint(&painter, &mut |_, _| TextureId::default());
+        }
+    }
+
+    #[test]
+    fn big_deals_take_about_as_long_as_small_ones() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0));
+        let deck = Rect::from_min_size(pos2(20.0, 20.0), vec2(80.0, 112.0));
+        let make = |n: usize, style| {
+            let cards = (0..n)
+                .map(|i| Dealt { card: (1 + (i % 13) as u8 | ((i / 52) as u8) << 4, Suit::ALL[i % 4]), face_up: true, from: deck, to: Rect::from_min_size(pos2(100.0 + 50.0 * (i % 10) as f32, 200.0 + 10.0 * (i / 10) as f32), vec2(80.0, 112.0)) })
+                .collect();
+            DealShow::new(style, cards, area, 80.0, 1.0, 3)
+        };
+        for style in Style::ALL {
+            let (small, big) = (make(28, style).landed_at(), make(54, style).landed_at());
+            assert!(big < small * 1.25 + 0.3, "{style:?}: 28 cards {small}, 54 cards {big}");
         }
     }
 

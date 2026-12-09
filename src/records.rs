@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
+use crate::spider::Suits;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -34,10 +35,21 @@ pub enum Mode {
     Draw3,
     Pyramid,
     FreeCell,
+    Spider1,
+    Spider2,
+    Spider4,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Draw1, Mode::Draw3, Mode::Pyramid, Mode::FreeCell];
+    pub const ALL: [Mode; 7] = [Mode::Draw1, Mode::Draw3, Mode::Pyramid, Mode::FreeCell, Mode::Spider1, Mode::Spider2, Mode::Spider4];
+
+    pub fn spider(suits: Suits) -> Mode {
+        match suits {
+            Suits::One => Mode::Spider1,
+            Suits::Two => Mode::Spider2,
+            Suits::Four => Mode::Spider4,
+        }
+    }
 
     pub fn klondike(draw: DrawMode) -> Mode {
         match draw {
@@ -52,6 +64,9 @@ impl Mode {
             Mode::Draw3 => "Klondike draw 3",
             Mode::Pyramid => "Pyramid",
             Mode::FreeCell => "FreeCell",
+            Mode::Spider1 => "Spider 1 suit",
+            Mode::Spider2 => "Spider 2 suits",
+            Mode::Spider4 => "Spider 4 suits",
         }
     }
 
@@ -62,6 +77,9 @@ impl Mode {
             Mode::Draw3 => "Draw 3",
             Mode::Pyramid => "Pyramid",
             Mode::FreeCell => "FreeCell",
+            Mode::Spider1 => "Spider 1",
+            Mode::Spider2 => "Spider 2",
+            Mode::Spider4 => "Spider 4",
         }
     }
 }
@@ -86,8 +104,15 @@ pub struct Records {
 }
 
 // Stable names for the file ("draw1" and "draw3" predate Pyramid).
-const MODES: [(Mode, &str); 4] =
-    [(Mode::Draw1, "draw1"), (Mode::Draw3, "draw3"), (Mode::Pyramid, "pyramid"), (Mode::FreeCell, "freecell")];
+const MODES: [(Mode, &str); 7] = [
+    (Mode::Draw1, "draw1"),
+    (Mode::Draw3, "draw3"),
+    (Mode::Pyramid, "pyramid"),
+    (Mode::FreeCell, "freecell"),
+    (Mode::Spider1, "spider1"),
+    (Mode::Spider2, "spider2"),
+    (Mode::Spider4, "spider4"),
+];
 const LEVELS: [(Difficulty, &str); 4] = [
     (Difficulty::Easy, "easy"),
     (Difficulty::Medium, "medium"),
