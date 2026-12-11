@@ -12,7 +12,8 @@ compiled into the app); plans live in ROADMAP.md.
   `cargo audit` against the RustSec advisory database (if installed:
   `cargo install --locked cargo-audit`). It stops at the first failure.
 - `scripts/bundle-macos.sh [--universal]` builds
-  `target/release/bundle/Better Solitaire.app`.
+  `target/release/bundle/Better Solitaire.app`, including its icon (see
+  App icon below).
 - `scripts/publish-local.sh` builds the bundle and installs it to
   `~/Applications/Better Solitaire.app`, swapping it in atomically so a copy
   that is already running is not disturbed.
@@ -206,3 +207,17 @@ src/app/spider_view.rs.
   in every deck, plus every back.
 - `BG_SHEET=/path/bg.png cargo test bg_sheet -- --ignored`: each table
   background repeated 2 x 2, to spot seams.
+
+## App icon
+
+The icon is drawn in code like the cards (`src/icon.rs`): a fan of cards
+on a burst of felt, the Ace of Spades in front in mirrored shades.
+
+- `better_solitaire --write-iconset <dir>` writes the PNGs for every icon
+  size; `scripts/bundle-macos.sh` turns them into `AppIcon.icns` with
+  `iconutil`.
+- The app also sets the icon itself at startup, so the Dock shows it under
+  a plain `cargo run` (and windows get it on Linux and Windows).
+- The tile follows Apple's icon grid (824 square at 100 on a 1024 canvas,
+  corner radius 185). Recent macOS puts any other shape inside a grey
+  rounded tile of its own, so keep the art inside that tile.

@@ -131,6 +131,8 @@
   is flicked off and spun into place). Settings:
   Surprise me (shuffle bag, no repeats) or always one. Scales with the
   animation speed; instant skips it
+- App icon, drawn in code: a fan of cards bursting off the felt, the Ace
+  of Spades in front in mirrored shades
 - `scripts/publish-local.sh` installs the current build to
   ~/Applications/Better Solitaire.app for playing
 
@@ -145,7 +147,7 @@
   hint logic; the solver, winnability and difficulty grading would be
   adapted per game where it makes sense (FreeCell deals are almost always
   winnable, Spider and Yukon need their own solvers)
-- App icon; Linux and Windows packaging
+- Linux and Windows packaging
 - **Android** (under consideration): eframe/egui runs on Android, so the
   game logic, solvers and drawing carry over. Work needed: an Android build
   (cargo-ndk or xbuild, an APK, signing), touch-friendly layout for portrait

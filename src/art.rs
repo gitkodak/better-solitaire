@@ -10,7 +10,7 @@ use crate::cards::{Suit, rank_label};
 pub const CARD_W: f32 = 250.0;
 pub const CARD_H: f32 = 350.0;
 
-const FONT: &str = "Georgia, 'Times New Roman', 'DejaVu Serif', 'Liberation Serif', serif";
+pub(crate) const FONT: &str = "Georgia, 'Times New Roman', 'DejaVu Serif', 'Liberation Serif', serif";
 const SANS: &str = "Arial, Helvetica, 'DejaVu Sans', 'Liberation Sans', sans-serif";
 /// Bright, slightly orange red: it keeps its contrast against black for
 /// colour-blind players (about 40% more than a typical dark card red under
@@ -119,7 +119,7 @@ impl Back {
 }
 
 /// Suit symbol drawn as paths in a 100 x 100 box (no font needed).
-fn suit_shape(s: Suit) -> &'static str {
+pub(crate) fn suit_shape(s: Suit) -> &'static str {
     match s {
         Suit::Hearts => {
             r#"<path d="M50 94 C22 72 2 54 2 30 C2 12 15 2 29 2 C40 2 47 9 50 19 C53 9 60 2 71 2 C85 2 98 12 98 30 C98 54 78 72 50 94 Z"/>"#
