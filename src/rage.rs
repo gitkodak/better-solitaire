@@ -907,15 +907,22 @@ pub fn paint_axe_hole(painter: &egui::Painter, card_w: f32, hole: Pos2, t: f32) 
     }
 }
 
-/// The axe itself, swung from the `side` it comes from (-1 left, +1 right)
-/// at `hole` (see `paint_axe_hole` for the damage).
-pub fn paint_axe(painter: &egui::Painter, card_w: f32, hole: Pos2, side: f32, t: f32) {
+/// Where the axe is at `t`: the hand on the grip, the end of the handle the
+/// head sits on, and two unit vectors at the head -- `along` the handle
+/// (grip to head) and `edge`, the way the cutting edge faces.
+struct AxePose {
+    grip: Pos2,
+    head: Pos2,
+    along: Vec2,
+    edge: Vec2,
+}
+
+/// How far the cutting edge sits out from the handle, in card widths.
+const AXE_REACH: f32 = 0.62;
+
+fn axe_pose(card_w: f32, hole: Pos2, side: f32, t: f32) -> AxePose {
     let u = card_w;
-    // Gone shortly after the last blow.
     let leave = ((t - AXE_LAST - 0.35) / 0.3).clamp(0.0, 1.0);
-    if leave >= 1.0 {
-        return;
-    }
     // How raised the axe is (0 = blade in the hole, 1 = wound back).
     let next = AXE_CHOPS.iter().copied().find(|&c| c > t);
     let prev = AXE_CHOPS.iter().copied().rfind(|&c| c <= t);
@@ -926,27 +933,49 @@ pub fn paint_axe(painter: &egui::Painter, card_w: f32, hole: Pos2, side: f32, t:
         (None, _) => 1.0,
     };
     let enter = smoothstep(t / 0.25);
-    // Grip below and to the side, off the table; swing about it.
+    // Grip below and to the side, off the table; swing about it. Raising
+    // turns the handle by `side * 1.35` (clockwise on screen for the right
+    // side), so coming down turns it the other way, and the head travels
+    // along `swing_dir` below: that is the side the edge has to face.
     let grip = hole + vec2(side * u * 2.4, u * 2.9) + vec2(side * u * 2.5, u * 2.5) * ((1.0 - enter) + leave);
-    let down = hole - grip;
-    let swing = Rot2::from_angle(side * 1.35 * raised);
-    let head = grip + swing * down;
+    let swing_dir = |along: Vec2| vec2(along.y, -along.x) * side;
+    // Aim the handle so the edge, not the end of the handle, lands in the
+    // hole: the handle (length l) and the reach out to the edge (r) are at
+    // right angles, so l = sqrt(d^2 - r^2), turned back from the hole by
+    // the angle whose tangent is r / l.
+    let to_hole = hole - grip;
+    let (d, r) = (to_hole.length(), u * AXE_REACH);
+    let l = (d * d - r * r).max(0.0).sqrt();
+    let down = (to_hole.normalized() * l - swing_dir(to_hole.normalized()) * r) * (l / d);
+    let head = grip + Rot2::from_angle(side * 1.35 * raised) * down;
     let along = (head - grip).normalized();
-    let across = vec2(-along.y, along.x) * side;
+    AxePose { grip, head, along, edge: swing_dir(along) }
+}
+
+/// The axe itself, swung from the `side` it comes from (-1 left, +1 right)
+/// at `hole` (see `paint_axe_hole` for the damage).
+pub fn paint_axe(painter: &egui::Painter, card_w: f32, hole: Pos2, side: f32, t: f32) {
+    let u = card_w;
+    // Gone shortly after the last blow.
+    if t >= AXE_LAST + 0.65 {
+        return;
+    }
+    let AxePose { grip, head, along, edge } = axe_pose(card_w, hole, side, t);
     // Arm and hands on the handle.
     capsule(painter, grip + vec2(side * u * 1.6, u * 1.8), grip, u * 0.55, SLEEVE, Color32::from_rgb(30, 50, 90));
     capsule(painter, grip - along * u * 0.4, head, u * 0.2, Color32::from_rgb(150, 104, 58), Color32::from_rgb(80, 52, 26));
     painter.circle(grip, u * 0.3, SKIN, Stroke::new(2.0, SKIN_EDGE));
     painter.circle(grip.lerp(head, 0.35), u * 0.27, SKIN, Stroke::new(2.0, SKIN_EDGE));
-    // Steel head: a wedge with its edge pointing the way it swings.
+    // Steel head: a wedge, narrow at the handle and flaring to the edge,
+    // which leads the swing.
     let blade = vec![
-        head - along * u * 0.25 - across * u * 0.18,
-        head + along * u * 0.25 - across * u * 0.18,
-        head + along * u * 0.45 + across * u * 0.62,
-        head - along * u * 0.45 + across * u * 0.62,
+        head - along * u * 0.25 - edge * u * 0.18,
+        head + along * u * 0.25 - edge * u * 0.18,
+        head + along * u * 0.45 + edge * u * AXE_REACH,
+        head - along * u * 0.45 + edge * u * AXE_REACH,
     ];
     painter.add(Shape::convex_polygon(blade, Color32::from_rgb(170, 176, 184), Stroke::new(2.0, Color32::from_rgb(60, 64, 70))));
-    painter.line_segment([head + along * u * 0.45 + across * u * 0.62, head - along * u * 0.45 + across * u * 0.62], Stroke::new(2.5, Color32::from_rgb(236, 240, 244)));
+    painter.line_segment([head + along * u * 0.45 + edge * u * AXE_REACH, head - along * u * 0.45 + edge * u * AXE_REACH], Stroke::new(2.5, Color32::from_rgb(236, 240, 244)));
 }
 
 const PI_F: f32 = std::f32::consts::PI;
@@ -1818,5 +1847,24 @@ mod tests {
         assert!(a.reach() < 100.0 * 6.0, "reach {}", a.reach());
         assert!(a.reach() > 100.0, "reach {}", a.reach());
         assert_ne!(Crack::new(12, 100.0).branches, a.branches);
+    }
+
+    /// The sharp side has to lead: just before each blow lands, the head
+    /// moves the way the edge faces, and at the blow the edge is in the hole.
+    #[test]
+    fn the_axe_hits_with_its_edge() {
+        let hole = pos2(500.0, 300.0);
+        let card_w = 80.0;
+        for side in [-1.0, 1.0] {
+            for &c in &AXE_CHOPS {
+                let before = axe_pose(card_w, hole, side, c - 0.04);
+                let at = axe_pose(card_w, hole, side, c);
+                let moving = at.head - before.head;
+                assert!(moving.length() > 1.0, "side {side} chop {c}: the head should be swinging");
+                assert!(moving.normalized().dot(before.edge) > 0.7, "side {side} chop {c}: the edge trails the swing");
+                let cut = at.head + at.edge * card_w * AXE_REACH;
+                assert!((cut - hole).length() < card_w * 0.01, "side {side} chop {c}: the edge lands {:?} from the hole", cut - hole);
+            }
+        }
     }
 }
