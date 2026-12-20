@@ -2,8 +2,10 @@
 //! the felt, the Ace of Spades in front in mirrored shades.
 //!
 //! The same picture is the Dock and window icon while the app runs
-//! (`window_icon`) and, through `--write-iconset`, the bundle's AppIcon.icns
-//! (see scripts/bundle-macos.sh).
+//! (`window_icon`), and the app writes it out for packaging: the macOS
+//! iconset (`--write-iconset`, see scripts/bundle-macos.sh), the Windows
+//! .ico embedded in the .exe (`--write-ico`, see build.rs) and the Linux
+//! hicolor icons (`--write-hicolor`, see scripts/package-linux.sh).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -12,12 +14,30 @@ use crate::art::{FONT, suit_shape};
 use crate::cards::Suit;
 use crate::render::Rasterizer;
 
-/// The icon on a 1024 canvas. The tile follows Apple's icon grid (824
-/// square at 100, corner radius 185) so macOS shows it as is rather than
-/// framing it in a grey tile of its own.
-pub fn svg() -> String {
+/// How much room the tile gets on its canvas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// Apple's icon grid: an 824 tile at 100 on a 1024 canvas (corner
+    /// radius 185), so macOS shows it as is rather than framing it in a
+    /// grey tile of its own.
+    Apple,
+    /// The tile nearly filling the canvas, as Windows and Linux icons do.
+    Tight,
+}
+
+impl Frame {
+    /// Native for the platform this was built for.
+    pub const NATIVE: Frame = if cfg!(target_os = "macos") { Frame::Apple } else { Frame::Tight };
+}
+
+/// The icon as SVG. Drawn on a 1024 canvas; `Frame::Tight` just crops it.
+pub fn svg(frame: Frame) -> String {
+    let view = match frame {
+        Frame::Apple => "0 0 1024 1024",
+        Frame::Tight => "84 84 856 856",
+    };
     let mut s = String::new();
-    s.push_str(r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>"##);
+    let _ = write!(s, r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="{view}"><defs>"##);
     // Felt, lit from above the fan.
     s.push_str(r##"<radialGradient id="felt" cx="512" cy="430" r="560" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3ccf7f"/><stop offset="0.45" stop-color="#178a4c"/><stop offset="1" stop-color="#06341f"/></radialGradient>"##);
     s.push_str(r##"<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>"##);
@@ -25,7 +45,6 @@ pub fn svg() -> String {
     s.push_str(r##"<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>"##);
     // Mirrored shades: a sunset in each lens.
     s.push_str(r##"<linearGradient id="lens" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a1a6e"/><stop offset="0.5" stop-color="#ff3d9a"/><stop offset="1" stop-color="#ffd04d"/></linearGradient>"##);
-    s.push_str(r##"<linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.25"/></linearGradient>"##);
     s.push_str(r##"<pattern id="lattice" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="28" height="28" fill="#1f4f8b"/><path d="M0 0 H28 M0 0 V28" stroke="#7fa6dc" stroke-width="5"/></pattern>"##);
     s.push_str("</defs>");
 
@@ -141,8 +160,8 @@ fn sparkle(x: f32, y: f32, r: f32) -> String {
 }
 
 /// The icon as straight (not premultiplied) RGBA, `px` square.
-pub fn rgba(px: u32) -> Option<Vec<u8>> {
-    let (_, _, mut pixels) = Rasterizer::new().render_rgba(&svg(), px)?;
+pub fn rgba(frame: Frame, px: u32) -> Option<Vec<u8>> {
+    let (_, _, mut pixels) = Rasterizer::new().render_rgba(&svg(frame), px)?;
     for p in pixels.chunks_exact_mut(4) {
         let a = p[3] as u32;
         if a > 0 && a < 255 {
@@ -154,22 +173,78 @@ pub fn rgba(px: u32) -> Option<Vec<u8>> {
     Some(pixels)
 }
 
-/// For the Dock and window while the app runs.
+fn png(frame: Frame, px: u32) -> Result<Vec<u8>, String> {
+    let pixels = rgba(frame, px).ok_or("couldn't draw the icon")?;
+    let mut out = Vec::new();
+    image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut out), &pixels, px, px, image::ExtendedColorType::Rgba8)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// For the Dock (macOS) or the title bar and taskbar while the app runs.
 pub fn window_icon() -> Option<eframe::egui::IconData> {
     const PX: u32 = 512;
-    Some(eframe::egui::IconData { rgba: rgba(PX)?, width: PX, height: PX })
+    Some(eframe::egui::IconData { rgba: rgba(Frame::NATIVE, PX)?, width: PX, height: PX })
 }
 
 /// Writes the PNGs `iconutil` turns into AppIcon.icns.
 pub fn write_iconset(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for size in [16u32, 32, 128, 256, 512] {
         for (scale, suffix) in [(1, ""), (2, "@2x")] {
-            let px = size * scale;
-            let pixels = rgba(px).ok_or("couldn't draw the icon")?;
-            let path = dir.join(format!("icon_{size}x{size}{suffix}.png"));
-            image::save_buffer(&path, &pixels, px, px, image::ExtendedColorType::Rgba8).map_err(|e| format!("{}: {e}", path.display()))?;
+            write_file(&dir.join(format!("icon_{size}x{size}{suffix}.png")), &png(Frame::Apple, size * scale)?)?;
         }
+    }
+    Ok(())
+}
+
+/// The sizes in the Windows .ico.
+const ICO_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+
+/// A Windows .ico holding PNGs (understood since Windows Vista).
+pub fn ico() -> Result<Vec<u8>, String> {
+    let images: Vec<(u32, Vec<u8>)> = ICO_SIZES.iter().map(|&px| Ok((px, png(Frame::Tight, px)?))).collect::<Result<_, String>>()?;
+    let count = images.len() as u16;
+    let mut out = Vec::new();
+    // ICONDIR: reserved, type 1 (icon), image count.
+    out.extend_from_slice(&[0, 0, 1, 0]);
+    out.extend_from_slice(&count.to_le_bytes());
+    let mut offset = 6 + 16 * images.len() as u32;
+    for (px, data) in &images {
+        // ICONDIRENTRY: width and height (0 means 256), no palette,
+        // reserved, one plane, 32 bits per pixel, size, offset.
+        let side = if *px >= 256 { 0 } else { *px as u8 };
+        out.extend_from_slice(&[side, side, 0, 0]);
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&offset.to_le_bytes());
+        offset += data.len() as u32;
+    }
+    for (_, data) in &images {
+        out.extend_from_slice(data);
+    }
+    Ok(out)
+}
+
+pub fn write_ico(path: &Path) -> Result<(), String> {
+    write_file(path, &ico()?)
+}
+
+/// The Linux icon name (also the desktop file's and the app id).
+pub const LINUX_NAME: &str = "better-solitaire";
+
+/// Writes `<dir>/hicolor/<n>x<n>/apps/better-solitaire.png` for each size,
+/// the layout of `~/.local/share/icons` and `/usr/share/icons`.
+pub fn write_hicolor(dir: &Path) -> Result<(), String> {
+    for px in [16u32, 24, 32, 48, 64, 128, 256, 512] {
+        write_file(&dir.join(format!("hicolor/{px}x{px}/apps/{LINUX_NAME}.png")), &png(Frame::Tight, px)?)?;
     }
     Ok(())
 }
@@ -181,7 +256,7 @@ mod tests {
     #[test]
     fn the_icon_draws_and_its_corners_are_clear() {
         let px = 256;
-        let pixels = rgba(px).expect("the icon SVG should parse and draw");
+        let pixels = rgba(Frame::Apple, px).expect("the icon SVG should parse and draw");
         let at = |x: u32, y: u32| pixels[((y * px + x) * 4 + 3) as usize];
         // Outside the rounded tile: see-through, so macOS doesn't frame it.
         assert_eq!(at(2, 2), 0);
@@ -196,5 +271,36 @@ mod tests {
         let edge: Vec<&[u8]> = pixels.chunks_exact(4).filter(|p| p[3] > 0 && p[3] < 128).collect();
         assert!(!edge.is_empty(), "the tile should have a soft edge");
         assert!(edge.iter().any(|p| p[..3].iter().any(|&c| c > p[3])), "edge pixels are still premultiplied");
+    }
+
+    #[test]
+    fn the_tight_icon_fills_its_canvas() {
+        let px = 256;
+        let pixels = rgba(Frame::Tight, px).expect("draws");
+        let at = |x: u32, y: u32| pixels[((y * px + x) * 4 + 3) as usize];
+        assert_eq!(at(0, 0), 0, "the rounded corner stays clear");
+        assert_eq!(at(px / 2, 12), 255, "the tile reaches near the top");
+        assert_eq!(at(12, px / 2), 255, "and near the side");
+    }
+
+    #[test]
+    fn the_ico_is_well_formed() {
+        let ico = ico().expect("builds");
+        assert_eq!(&ico[..4], &[0, 0, 1, 0]);
+        let count = u16::from_le_bytes([ico[4], ico[5]]) as usize;
+        assert_eq!(count, ICO_SIZES.len());
+        let mut end = 6 + 16 * count;
+        for (i, &px) in ICO_SIZES.iter().enumerate() {
+            let e = &ico[6 + 16 * i..6 + 16 * (i + 1)];
+            let side = if px >= 256 { 0 } else { px as u8 };
+            assert_eq!((e[0], e[1]), (side, side), "entry {i} size");
+            let size = u32::from_le_bytes(e[8..12].try_into().unwrap()) as usize;
+            let offset = u32::from_le_bytes(e[12..16].try_into().unwrap()) as usize;
+            assert_eq!(offset, end, "entry {i} follows the one before");
+            let image = image::load_from_memory(&ico[offset..offset + size]).expect("each entry is a PNG");
+            assert_eq!((image.width(), image.height()), (px, px), "entry {i} pixels");
+            end = offset + size;
+        }
+        assert_eq!(end, ico.len(), "nothing after the last image");
     }
 }

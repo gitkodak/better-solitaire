@@ -1,4 +1,5 @@
-//! Records which build this is, for the About window.
+//! Records which build this is, for the About window, and on Windows embeds
+//! the icon and version details in the .exe.
 
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,5 +33,35 @@ fn main() {
     println!("cargo:rustc-env=BUILD_DATE={y:04}-{m:02}-{d:02} {hh:02}:{mm:02} UTC");
     for path in [".git/HEAD", ".git/index", ".git/refs/heads", "src", "build.rs", "HELP.md"] {
         println!("cargo:rerun-if-changed={path}");
+    }
+    windows_resources();
+}
+
+/// The .exe's icon and details for Explorer. The icon is drawn by the app
+/// itself (`better_solitaire --write-ico <file>`), so a release build is
+/// two steps: build, write the .ico, then build again with
+/// BETTER_SOLITAIRE_ICO naming it (see .github/workflows/build.yml).
+/// Without it the .exe just has no icon of its own; the window still sets
+/// one when it opens.
+fn windows_resources() {
+    println!("cargo:rerun-if-env-changed=BETTER_SOLITAIRE_ICO");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let mut res = winresource::WindowsResource::new();
+    res.set("ProductName", "Better Solitaire");
+    res.set("FileDescription", "Better Solitaire");
+    let ico = std::env::var("BETTER_SOLITAIRE_ICO").ok();
+    if let Some(ico) = &ico {
+        println!("cargo:rerun-if-changed={ico}");
+        res.set_icon(ico);
+    }
+    match res.compile() {
+        Ok(()) => {}
+        // A release build asked for the icon: don't ship without it.
+        Err(e) if ico.is_some() => panic!("couldn't add the Windows icon: {e}"),
+        // Otherwise (say, cross-checking from another OS without the
+        // resource compiler) the game works fine without them.
+        Err(e) => println!("cargo:warning=couldn't add the Windows resources: {e}"),
     }
 }

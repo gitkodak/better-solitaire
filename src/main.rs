@@ -1,3 +1,6 @@
+// No console window behind the game on Windows.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod anim;
 mod app;
 mod art;
@@ -29,20 +32,26 @@ mod store;
 use eframe::egui;
 
 fn main() -> eframe::Result {
-    // Used by scripts/bundle-macos.sh to make AppIcon.icns.
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--write-iconset") {
-        let Some(dir) = args.next() else {
-            eprintln!("usage: better_solitaire --write-iconset <dir>");
-            std::process::exit(2);
+    // Packaging: write the icon out in each platform's format.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, path] = args.as_slice() {
+        let path = std::path::Path::new(path);
+        let written = match flag.as_str() {
+            "--write-iconset" => Some(icon::write_iconset(path)),
+            "--write-ico" => Some(icon::write_ico(path)),
+            "--write-hicolor" => Some(icon::write_hicolor(path)),
+            _ => None,
         };
-        if let Err(e) = icon::write_iconset(std::path::Path::new(&dir)) {
-            eprintln!("couldn't write the icon: {e}");
-            std::process::exit(1);
+        if let Some(result) = written {
+            if let Err(e) = result {
+                eprintln!("couldn't write the icon: {e}");
+                std::process::exit(1);
+            }
+            return Ok(());
         }
-        return Ok(());
     }
-    let mut viewport = egui::ViewportBuilder::default();
+    // The app id ties the window to its desktop file and icon on Linux.
+    let mut viewport = egui::ViewportBuilder::default().with_app_id(icon::LINUX_NAME);
     // The Dock icon while running (and the window icon off macOS), so a
     // plain `cargo run` looks the same as the app bundle.
     if let Some(icon) = icon::window_icon() {

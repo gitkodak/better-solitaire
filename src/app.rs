@@ -623,6 +623,39 @@ pub struct SolitaireApp {
     menu: Option<help::NativeMenu>,
 }
 
+/// The Developer menu in the toolbar where there is no native menu bar
+/// (macOS has it there): the same commands, in submenus.
+fn developer_menu(ui: &mut egui::Ui) -> Option<MenuCommand> {
+    let mut picked = None;
+    ui.menu_button("Developer", |ui| {
+        let mut pick = |ui: &mut egui::Ui, cmd: MenuCommand, text: &str| {
+            if ui.button(text).clicked() {
+                picked = Some(cmd);
+                ui.close();
+            }
+        };
+        pick(ui, MenuCommand::PreviewCelebration, "Preview win celebration");
+        pick(ui, MenuCommand::PreviewTrash, "Preview trash can");
+        ui.separator();
+        ui.menu_button("Rage quit as", |ui| {
+            for style in RageStyle::ALL {
+                pick(ui, MenuCommand::RageAs(style), style.name());
+            }
+        });
+        ui.menu_button("Deal as", |ui| {
+            for style in DealStyle::ALL {
+                pick(ui, MenuCommand::DealAs(style), style.name());
+            }
+        });
+        ui.menu_button("Celebrate as", |ui| {
+            for style in Style::ALL {
+                pick(ui, MenuCommand::CelebrateAs(style), style.name());
+            }
+        });
+    });
+    picked
+}
+
 fn random_seed() -> u64 {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     1 + SplitMix64::new(nanos as u64).below(999_999_999)
@@ -836,6 +869,9 @@ fn demo_pyramid_win_board() -> pyramid::Board {
 
 impl SolitaireApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        // Only the macOS menu bar needs it.
+        #[cfg(not(target_os = "macos"))]
+        let _ = cc;
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
         let dev = help::dev_mode();
         // Demo runs leave the real settings and records alone, unless a
@@ -2563,6 +2599,11 @@ impl SolitaireApp {
                         ui.close();
                     }
                 });
+                if self.dev
+                    && let Some(cmd) = developer_menu(ui)
+                {
+                    self.run_menu_command(&ui.ctx().clone(), cmd);
+                }
             }
         });
     }

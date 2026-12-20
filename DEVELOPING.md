@@ -17,6 +17,34 @@ compiled into the app); plans live in ROADMAP.md.
 - `scripts/publish-local.sh` builds the bundle and installs it to
   `~/Applications/Better Solitaire.app`, swapping it in atomically so a copy
   that is already running is not disturbed.
+- `scripts/package-linux.sh` packages a Linux build as
+  `dist/better-solitaire-<version>-linux-<arch>.tar.gz`: the program, a
+  desktop entry, hicolor icons and `install.sh` (installs to `~/.local`,
+  or `PREFIX=...`; `--uninstall` removes it).
+
+## Windows, Linux and CI
+
+`.github/workflows/build.yml` runs the tests and clippy on Linux, Windows
+and macOS for every push and pull request, and packages the Linux and
+Windows builds (downloadable from the run's page as artifacts):
+
+- **Linux**: built on Ubuntu 22.04 so it runs on that glibc or newer;
+  `scripts/package-linux.sh` makes the tarball. No GTK: file dialogs go
+  through the desktop portal, and the graphics and windowing libraries are
+  loaded at run time.
+- **Windows**: a zip with `Better Solitaire.exe` (no console window, see
+  `windows_subsystem` in `main.rs`). The .exe's icon comes from the app
+  itself: build, `better_solitaire.exe --write-ico <file>`, then build
+  again with `BETTER_SOLITAIRE_ICO=<file>` so `build.rs` embeds it.
+  Settings live in `%APPDATA%\Better Solitaire`.
+
+Pushing a tag like `v0.2.0` also publishes both packages as a GitHub
+release. The actions are pinned to commit hashes; update them on purpose.
+
+Locally, `cargo clippy --release --all-targets --target
+x86_64-pc-windows-msvc -- -D warnings` (and the same for
+`x86_64-unknown-linux-gnu`) catches code that only breaks on the other
+platforms, without their linkers (`rustup target add` both first).
 
 ## Dev mode
 
@@ -29,7 +57,8 @@ Developer tools are hidden from players. Turn them on with either:
 
 Dev mode adds:
 
-- a **Developer** menu on macOS with **Preview Win Celebration**,
+- a **Developer** menu (in the menu bar on macOS, at the end of the
+  toolbar on Windows and Linux) with **Preview Win Celebration**,
   **Preview Trash Can**, a **Rage Quit** item for every style, a
   **Deal** item for every deal style and a **Celebrate** item for every
   win celebration (all made from the style lists, so new styles appear on
@@ -213,11 +242,14 @@ src/app/spider_view.rs.
 The icon is drawn in code like the cards (`src/icon.rs`): a fan of cards
 on a burst of felt, the Ace of Spades in front in mirrored shades.
 
-- `better_solitaire --write-iconset <dir>` writes the PNGs for every icon
-  size; `scripts/bundle-macos.sh` turns them into `AppIcon.icns` with
-  `iconutil`.
+- The app writes it out for packaging: `--write-iconset <dir>` (the PNGs
+  `scripts/bundle-macos.sh` turns into `AppIcon.icns`), `--write-ico
+  <file>` (Windows) and `--write-hicolor <dir>` (Linux).
 - The app also sets the icon itself at startup, so the Dock shows it under
-  a plain `cargo run` (and windows get it on Linux and Windows).
+  a plain `cargo run`, and the title bar and taskbar show it on Windows and
+  Linux. Its app id, `better-solitaire`, matches the Linux desktop entry.
+- Windows and Linux get a tighter crop (`Frame::Tight`), the tile nearly
+  filling the canvas as icons there do.
 - The tile follows Apple's icon grid (824 square at 100 on a 1024 canvas,
   corner radius 185). Recent macOS puts any other shape inside a grey
   rounded tile of its own, so keep the art inside that tile.

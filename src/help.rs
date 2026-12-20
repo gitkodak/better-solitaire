@@ -107,6 +107,7 @@ impl MenuCommand {
     }
 
     /// Stable menu item id.
+    #[cfg(any(target_os = "macos", test))]
     fn id(self) -> String {
         if let MenuCommand::RageAs(style) = self {
             return format!("rage_as_{}", style.id());

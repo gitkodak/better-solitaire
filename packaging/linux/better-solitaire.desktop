@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Better Solitaire
+GenericName=Solitaire
+Comment=Klondike, Pyramid, FreeCell and Spider
+Exec=better-solitaire
+Icon=better-solitaire
+Terminal=false
+Categories=Game;CardGame;
+Keywords=solitaire;klondike;pyramid;freecell;spider;cards;
+StartupWMClass=better-solitaire
