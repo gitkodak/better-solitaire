@@ -1,0 +1,6 @@
+# The Rust release this is built and linted with, here and on CI. Newer
+# releases add clippy lints, so moving up is a deliberate change: bump
+# this, run scripts/check.sh, fix what it finds.
+[toolchain]
+channel = "1.97.1"
+components = ["clippy"]

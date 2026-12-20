@@ -38,6 +38,11 @@ Windows builds (downloadable from the run's page as artifacts):
   again with `BETTER_SOLITAIRE_ICO=<file>` so `build.rs` embeds it.
   Settings live in `%APPDATA%\Better Solitaire`.
 
+The Rust release is pinned in `rust-toolchain.toml`, locally and on CI,
+because newer releases bring new clippy lints (the first CI run, on a
+newer stable, failed on 11 of them). Moving up is a deliberate change:
+bump it, run `scripts/check.sh`, fix what it finds.
+
 Pushing a tag like `v0.2.0` also publishes both packages as a GitHub
 release. The actions are pinned to commit hashes; update them on purpose.
 
