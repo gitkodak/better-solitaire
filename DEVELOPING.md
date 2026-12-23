@@ -43,8 +43,12 @@ because newer releases bring new clippy lints (the first CI run, on a
 newer stable, failed on 11 of them). Moving up is a deliberate change:
 bump it, run `scripts/check.sh`, fix what it finds.
 
-Pushing a tag like `v0.2.0` also publishes both packages as a GitHub
-release. The actions are pinned to commit hashes; update them on purpose.
+Pushing a tag like `v0.2.0` also publishes the Windows, Linux and Android
+packages as a GitHub release. The release waits for the Linux, Windows and
+Android jobs but not the macOS one: macOS runners are scarce, and GitHub
+has cancelled jobs that waited 15 minutes for one (v0.1.0 was published by
+hand from its run's packages for that reason). Check the macOS job passed
+for the commit before tagging. The actions are pinned to commit hashes; update them on purpose.
 
 Locally, `cargo clippy --release --all-targets --target
 x86_64-pc-windows-msvc -- -D warnings` (and the same for
