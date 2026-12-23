@@ -470,6 +470,9 @@ struct ActiveCelebration {
     overlay: bool,
     /// Global position of our window's content, for in-window drawing.
     origin: Pos2,
+    /// Whether the overlay window has drawn a frame yet. On Windows it stays
+    /// hidden until then: a new window there is solid white until painted.
+    overlay_painted: bool,
 }
 
 pub struct SolitaireApp {
@@ -2224,7 +2227,7 @@ impl SolitaireApp {
             hits,
             soot,
         });
-        self.celebration = Some(ActiveCelebration { sim, overlay, origin });
+        self.celebration = Some(ActiveCelebration { sim, overlay, origin, overlay_painted: false });
     }
 
     /// Board shake right after the punch.
@@ -2406,7 +2409,7 @@ impl SolitaireApp {
                 seed: self.rng.next_u64(),
             },
         );
-        self.celebration = Some(ActiveCelebration { sim, overlay, origin });
+        self.celebration = Some(ActiveCelebration { sim, overlay, origin, overlay_painted: false });
     }
 
     fn preview_celebration(&mut self, ctx: &egui::Context, style: Option<Style>) {
@@ -2438,6 +2441,9 @@ impl SolitaireApp {
                 .with_has_shadow(false)
                 .with_resizable(false)
                 .with_active(false)
+                // Only on Windows: showing a window later on macOS brings
+                // it forward and takes the keyboard from the game window.
+                .with_visible(active.overlay_painted || !cfg!(windows))
                 .with_position(bounds.min)
                 .with_inner_size(bounds.size());
             let sim = &active.sim;
@@ -2459,6 +2465,7 @@ impl SolitaireApp {
                     false
                 },
             );
+            active.overlay_painted = true;
             if embedded {
                 // No separate windows on this platform: draw inside ours.
                 active.overlay = false;

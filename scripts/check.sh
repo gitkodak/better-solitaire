@@ -8,7 +8,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-log="$(mktemp -t better-solitaire-check)"
+log="$(mktemp -t better-solitaire-check.XXXXXX)"
 trap 'rm -f "$log"' EXIT
 
 step() {

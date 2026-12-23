@@ -36,8 +36,23 @@ use eframe::egui;
 pub use winit::platform::android::activity::AndroidApp;
 
 /// The game in a window (or on the whole screen, on a phone or tablet).
-pub fn run(options: eframe::NativeOptions) -> eframe::Result {
+pub fn run(#[allow(unused_mut)] mut options: eframe::NativeOptions) -> eframe::Result {
+    #[cfg(windows)]
+    see_through_on_windows(&mut options);
     eframe::run_native("Better Solitaire", options, Box::new(|cc| Ok(Box::new(app::SolitaireApp::new(cc)))))
+}
+
+/// The celebration overlay is a see-through window. DX12's default swap
+/// chain (made from the window handle) can't be see-through, so the overlay
+/// came out as a solid rectangle; one made from a DirectComposition visual
+/// can. Vulkan surfaces on Windows are opaque too, so stick to DX12.
+#[cfg(windows)]
+fn see_through_on_windows(options: &mut eframe::NativeOptions) {
+    use eframe::{egui_wgpu::WgpuSetup, wgpu};
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+        setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    }
 }
 
 /// The desktop program: a window of its own, plus the packaging switches
