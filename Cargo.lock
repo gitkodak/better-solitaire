@@ -448,11 +448,20 @@ name = "better_solitaire"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "epaint_default_fonts",
  "image",
  "muda",
  "resvg",
  "rfd",
+ "winit",
  "winresource",
+]
+
+[[package]]
+name = "better_solitaire_android"
+version = "0.1.0"
+dependencies = [
+ "better_solitaire",
 ]
 
 [[package]]

@@ -53,6 +53,8 @@ cargo run --release
 - `scripts/check.sh` runs the build, tests, clippy and `cargo audit`.
 - `scripts/bundle-macos.sh` builds a macOS `.app`;
   `scripts/package-linux.sh` builds the Linux tarball.
+- iOS and Android versions are early scaffolding: `scripts/ios-app.sh`
+  and `scripts/android-build.sh` (see DEVELOPING.md).
 
 See [DEVELOPING.md](DEVELOPING.md) for how it's put together,
 [HELP.md](HELP.md) for how to play (the same help is built into the app),

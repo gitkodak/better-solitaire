@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No Java or Kotlin: Android's own NativeActivity loads the Rust library
+     (lib_name below) and calls its android_main. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="Better Solitaire"
+        android:icon="@mipmap/ic_launcher"
+        android:hasCode="false"
+        android:allowBackup="true"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <!-- configChanges: rotating or folding the device resizes the game
+             instead of restarting it. -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">
+            <meta-data
+                android:name="android.app.lib_name"
+                android:value="better_solitaire_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

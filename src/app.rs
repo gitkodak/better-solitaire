@@ -34,6 +34,7 @@ use crate::trash::{Phase as TrashPhase, TrashCan};
 use crate::render::Rasterizer;
 use crate::resume;
 use crate::picture;
+use crate::platform;
 use crate::scoring;
 use crate::spider::{self, Suits};
 use crate::settings::{self, BackFit, CardBack, PictureMode, Settings, Table};
@@ -1921,7 +1922,7 @@ impl SolitaireApp {
         let info = ctx.input(|i| i.viewport().clone());
         let origin = info.inner_rect.map(|r| r.min).unwrap_or(Pos2::ZERO);
         let window = self.board_area.translate(origin.to_vec2());
-        match (self.celebrate_outside, info.inner_rect, info.monitor_size) {
+        match (self.celebrate_outside && platform::SEPARATE_WINDOWS, info.inner_rect, info.monitor_size) {
             (true, Some(inner), Some(monitor)) => {
                 // Assume the window's monitor starts at the origin when the
                 // window fits there; otherwise just give it plenty of room.
@@ -2958,7 +2959,9 @@ impl SolitaireApp {
             });
         });
         ui.separator();
-        ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
+        if platform::SEPARATE_WINDOWS {
+            ui.checkbox(&mut self.celebrate_outside, "Let celebrations fly outside the window");
+        }
         ui.checkbox(&mut self.midgame_trash, "Mid-game trash can")
             .on_hover_text("Easy, Medium and Hard: when your moves make the game unwinnable, now and then the cards get thrown in the trash. You can always shake them back out.");
         if self.dev && ui.button("Preview win celebration (dev)").clicked() {
@@ -3219,18 +3222,13 @@ impl SolitaireApp {
     }
 
     fn choose_back_picture(&mut self) {
-        let chosen = rfd::FileDialog::new()
-            .set_title("Choose a picture for the card backs")
-            .add_filter("Pictures", &picture::EXTENSIONS)
-            .pick_file();
-        if let Some(path) = chosen {
+        if let Some(path) = platform::pick_picture("Choose a picture for the card backs") {
             self.set_back_picture(&path);
         }
     }
 
     fn choose_picture(&mut self) {
-        let chosen = rfd::FileDialog::new().set_title("Choose a picture for the table").add_filter("Pictures", &picture::EXTENSIONS).pick_file();
-        if let Some(path) = chosen {
+        if let Some(path) = platform::pick_picture("Choose a picture for the table") {
             self.set_picture(&path);
         }
     }
@@ -3376,12 +3374,14 @@ impl SolitaireApp {
                 }
             }
         });
-        ui.horizontal(|ui| {
-            if ui.button("Choose a picture...").clicked() {
-                self.choose_picture();
-            }
-            ui.weak("or drop one on the window");
-        });
+        if platform::PICKS_PICTURES {
+            ui.horizontal(|ui| {
+                if ui.button("Choose a picture...").clicked() {
+                    self.choose_picture();
+                }
+                ui.weak("or drop one on the window");
+            });
+        }
         if self.table == Table::Picture {
             ui.horizontal(|ui| {
                 for mode in PictureMode::ALL {
@@ -3426,7 +3426,7 @@ impl SolitaireApp {
                 }
             }
         });
-        if ui.button("Choose a picture...").on_hover_text("Any picture: a photo of the dog, say").clicked() {
+        if platform::PICKS_PICTURES && ui.button("Choose a picture...").on_hover_text("Any picture: a photo of the dog, say").clicked() {
             self.choose_back_picture();
         }
         if self.back == CardBack::Picture {

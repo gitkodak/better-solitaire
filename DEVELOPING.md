@@ -51,6 +51,47 @@ x86_64-pc-windows-msvc -- -D warnings` (and the same for
 `x86_64-unknown-linux-gnu`) catches code that only breaks on the other
 platforms, without their linkers (`rustup target add` both first).
 
+## iOS and Android
+
+The game is a library (`src/lib.rs`, `run`); three things start it:
+
+- the desktop program, `src/main.rs` (`desktop_main`);
+- iOS: the same binary, built for iOS (`ios_main`). winit runs a plain
+  Rust binary as an iOS app, so there is no Xcode project:
+  `scripts/ios-app.sh` builds it, bundles it with `mobile/ios/Info.plist`
+  and an icon compiled by `actool`, and signs it. `--run` installs and
+  launches it in the Simulator (needs an iOS simulator runtime: Xcode >
+  Settings > Components). `--device` signs for a phone with
+  `IOS_SIGN_IDENTITY` and `IOS_PROFILE` (untested so far);
+- Android: `mobile/android/native`, a tiny cdylib crate (a workspace
+  member) exporting `android_main`, which Android's own NativeActivity
+  calls; no Java or Kotlin. `mobile/android` is the Gradle project around
+  it; `scripts/android-build.sh [--release] [--install]` builds the Rust
+  library for arm64 and x86_64 with cargo-ndk, writes the launcher icons,
+  and runs Gradle. Needs the Android SDK and NDK, JDK 17+, Gradle and
+  `cargo install --locked cargo-ndk`.
+
+What differs on phones and tablets is in `src/platform.rs`:
+
+- no file dialog (rfd is desktop-only), so the picture buttons are hidden
+  until there are photo pickers;
+- one screen-sized window, so celebrations never use the overlay window;
+- eframe's features are listed per platform in `Cargo.toml`: no clipboard
+  (its Linux code gets built for iOS) and no accesskit (on Android it
+  needs GameActivity);
+- settings: iOS uses the app's `Library/Application Support` (found from
+  `HOME`), Android its private data folder (`settings::set_platform_dir`,
+  from the activity);
+- fonts: `render::font_database` adds egui's built-in Ubuntu Light and
+  points the generic serif and sans families at fonts that exist, so card
+  ranks draw even where fontdb finds no system fonts (Android).
+
+CI builds the release APK (signed with the debug key until there is an
+upload key) and the iOS simulator app, and lints both. To lint locally:
+`cargo clippy --release --all-targets --target aarch64-apple-ios -- -D
+warnings` and `cargo clippy --release -p better_solitaire_android --target
+aarch64-linux-android -- -D warnings` (`rustup target add` both first).
+
 ## Dev mode
 
 Developer tools are hidden from players. Turn them on with either:

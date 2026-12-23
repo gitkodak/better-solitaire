@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The iOS app's Info.plist; scripts/ios-app.sh fills in the version and
+     adds the icon entries actool reports. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Better Solitaire</string>
+    <key>CFBundleDisplayName</key><string>Solitaire</string>
+    <key>CFBundleIdentifier</key><string>dev.bettersolitaire.BetterSolitaire</string>
+    <key>CFBundleExecutable</key><string>better_solitaire</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>VERSION</string>
+    <key>CFBundleVersion</key><string>VERSION</string>
+    <key>MinimumOSVersion</key><string>16.0</string>
+    <!-- iPhone and iPad. -->
+    <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+    <!-- Without a launch screen iOS runs the app letterboxed at an old
+         phone size; an empty one means the whole screen. -->
+    <key>UILaunchScreen</key><dict/>
+    <key>UIRequiresFullScreen</key><true/>
+    <key>UIStatusBarHidden</key><true/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+    </array>
+    <key>LSRequiresIPhoneOS</key><true/>
+</dict>
+</plist>

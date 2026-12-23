@@ -8,13 +8,42 @@ use crate::settings::BackFit;
 
 pub struct Rasterizer {
     options: usvg::Options,
-    /// System fonts, loaded lazily the first time a card needs text.
+    /// Fonts, loaded lazily the first time a card needs text.
     fonts: usvg::FontdbResolver,
+}
+
+/// The system's fonts, plus egui's own (always there) as the last resort
+/// for the generic families the card art falls back on: Android has no
+/// fonts fontdb finds by itself, and a phone may have none of the named
+/// ones. Without any, the ranks and letters would simply be missing.
+fn font_database(system: bool) -> usvg::fontdb::Database {
+    let mut db = usvg::fontdb::Database::new();
+    if system {
+        db.load_system_fonts();
+        #[cfg(target_os = "android")]
+        db.load_fonts_dir("/system/fonts");
+    }
+    db.load_font_data(epaint_default_fonts::UBUNTU_LIGHT.to_vec());
+    let has = |db: &usvg::fontdb::Database, family: &str| db.faces().any(|f| f.families.iter().any(|(name, _)| name == family));
+    let first = |db: &usvg::fontdb::Database, families: &[&str]| families.iter().find(|f| has(db, f)).map(|f| f.to_string());
+    if let Some(serif) = first(&db, &["Times New Roman", "DejaVu Serif", "Liberation Serif", "Noto Serif", "Ubuntu"]) {
+        db.set_serif_family(serif);
+    }
+    if let Some(sans) = first(&db, &["Arial", "Helvetica", "DejaVu Sans", "Liberation Sans", "Roboto", "Ubuntu"]) {
+        db.set_sans_serif_family(sans);
+    }
+    db
 }
 
 impl Rasterizer {
     pub fn new() -> Self {
-        Rasterizer { options: usvg::Options::default(), fonts: usvg::FontdbResolver::system() }
+        Self::with_fonts(true)
+    }
+
+    /// `system: false` leaves out the system's fonts (for testing the
+    /// fallback).
+    fn with_fonts(system: bool) -> Self {
+        Rasterizer { options: usvg::Options::default(), fonts: usvg::FontdbResolver::new(move || font_database(system)) }
     }
 
     /// Premultiplied RGBA pixels, with height following the SVG's aspect ratio.
@@ -135,6 +164,23 @@ mod tests {
     use super::*;
     use crate::art;
     use crate::cards::Suit;
+
+    /// With none of the card fonts on the system (as on Android), the
+    /// ranks still draw, in egui's built-in font.
+    #[test]
+    fn card_text_draws_without_any_system_fonts() {
+        let ink = |r: &Rasterizer| {
+            // The corner of an Ace of Spades: its "A" and nothing else
+            // dark sits in the top-left 50 x 62 of a 250 x 350 card.
+            let (w, _, px) = r.render_rgba(&art::card_svg(1, Suit::Spades, art::Deck::Classic), 250).expect("draws");
+            (0..62u32).flat_map(|y| (0..50u32).map(move |x| (x, y))).filter(|&(x, y)| px[((y * w + x) * 4) as usize] < 100).count()
+        };
+        let bare = ink(&Rasterizer::with_fonts(false));
+        // Against no fonts at all (the pip and frame have some dark pixels
+        // of their own in that corner): the letter adds plenty.
+        let none = ink(&Rasterizer { options: usvg::Options::default(), fonts: usvg::FontdbResolver::default() });
+        assert!(bare > none + 100, "the rank letter is missing without system fonts ({bare} dark pixels against {none} with no fonts at all)");
+    }
 
     #[test]
     fn a_picture_back_is_the_picture_inside_the_card_frame() {

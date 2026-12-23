@@ -350,9 +350,23 @@ fn dev_dir(real: &Path) -> Option<PathBuf> {
     Some(real.with_file_name(name))
 }
 
+/// Where the platform says the app's files go, when only the running app
+/// can find out (Android's private data folder): set once at startup.
+static PLATFORM_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Called by the Android entry point before the game starts.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn set_platform_dir(dir: PathBuf) {
+    let _ = PLATFORM_DIR.set(dir);
+}
+
 fn platform_dir() -> Option<PathBuf> {
+    if let Some(dir) = PLATFORM_DIR.get() {
+        return Some(dir.clone());
+    }
     let home = || std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "macos") {
+    // iOS gives each app its own HOME, laid out like a Mac's.
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
         Some(home()?.join("Library/Application Support/Better Solitaire"))
     } else if cfg!(target_os = "windows") {
         Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Better Solitaire"))

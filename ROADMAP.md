@@ -137,6 +137,14 @@
   all three platforms): a Windows zip with the icon in the .exe, a Linux
   tarball with a desktop entry, icons and an installer; tags publish a
   release
+- **iOS and Android scaffolding**: the game is a library (src/lib.rs)
+  started by the desktop program, an iOS app (a plain Rust binary bundled
+  by scripts/ios-app.sh, no Xcode project) and an Android app
+  (NativeActivity, no Java; the Gradle project in mobile/android, built by
+  scripts/android-build.sh). Settings in each app's own storage;
+  celebrations stay inside the screen; the card art falls back on egui's
+  built-in font where the system has none of its fonts; icons for both. CI
+  builds the APK and the iOS simulator app
 - `scripts/publish-local.sh` installs the current build to
   ~/Applications/Better Solitaire.app for playing
 
@@ -153,12 +161,13 @@
   winnable, Spider and Yukon need their own solvers)
 - Signed Windows builds (no SmartScreen warning), a Linux AppImage or
   Flatpak, ARM builds for both
-- **Android** (under consideration): eframe/egui runs on Android, so the
-  game logic, solvers and drawing carry over. Work needed: an Android build
-  (cargo-ndk or xbuild, an APK, signing), touch-friendly layout for portrait
-  phones, bundled fonts for the card art, app storage paths, a picture
-  picker in place of the desktop file dialog, saving on pause, and no
-  celebration overlay window (celebrations stay inside the screen)
+- **iOS and Android**: the scaffolding is done (see Done). Still to do:
+  run them on real devices and simulators; a touch-friendly layout for
+  portrait phones (the toolbar is far too wide), bigger touch targets,
+  long-press instead of hover tooltips; the notch and home-bar safe areas;
+  photo pickers for the table and card back pictures; check the game is
+  saved when the app goes to the background; release signing (an Android
+  upload key, an Apple developer team) and store listings
 - **A stronger Spider solver**: four-suit deals are never proven winnable
   yet (so 4 suits has no Easy/Medium/Hard, only random deals and best-guess
   hints), and about 45% of two-suit deals go unproven

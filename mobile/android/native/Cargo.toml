@@ -1,0 +1,14 @@
+# The Android app's native library: Android's NativeActivity loads
+# libbetter_solitaire_android.so and calls android_main. All of the game is
+# in the main crate; this only hands over.
+[package]
+name = "better_solitaire_android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+better_solitaire = { path = "../../.." }

@@ -21,8 +21,11 @@ pub enum Frame {
     /// radius 185), so macOS shows it as is rather than framing it in a
     /// grey tile of its own.
     Apple,
-    /// The tile nearly filling the canvas, as Windows and Linux icons do.
+    /// The tile nearly filling the canvas, as Windows, Linux and Android
+    /// launcher icons do.
     Tight,
+    /// Square, edge to edge, no rounded corners: iOS rounds icons itself.
+    Square,
 }
 
 impl Frame {
@@ -35,12 +38,14 @@ pub fn svg(frame: Frame) -> String {
     let view = match frame {
         Frame::Apple => "0 0 1024 1024",
         Frame::Tight => "84 84 856 856",
+        Frame::Square => "100 100 824 824",
     };
+    let corner = if frame == Frame::Square { 0 } else { 185 };
     let mut s = String::new();
     let _ = write!(s, r##"<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="{view}"><defs>"##);
     // Felt, lit from above the fan.
     s.push_str(r##"<radialGradient id="felt" cx="512" cy="430" r="560" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#3ccf7f"/><stop offset="0.45" stop-color="#178a4c"/><stop offset="1" stop-color="#06341f"/></radialGradient>"##);
-    s.push_str(r##"<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>"##);
+    let _ = write!(s, r##"<clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="{corner}"/></clipPath>"##);
     s.push_str(r##"<filter id="shadow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="14"/></filter>"##);
     s.push_str(r##"<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="22"/></filter>"##);
     // Mirrored shades: a sunset in each lens.
@@ -237,6 +242,38 @@ pub fn write_ico(path: &Path) -> Result<(), String> {
     write_file(path, &ico()?)
 }
 
+/// Writes Android's launcher icons into a `res` folder:
+/// `mipmap-<density>/ic_launcher.png`.
+pub fn write_android_res(res: &Path) -> Result<(), String> {
+    for (density, px) in [("mdpi", 48u32), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
+        write_file(&res.join(format!("mipmap-{density}/ic_launcher.png")), &png(Frame::Tight, px)?)?;
+    }
+    Ok(())
+}
+
+/// Writes an iOS asset catalog's app icon set (`AppIcon.appiconset`):
+/// one opaque 1024 square, which `actool` makes every size from.
+pub fn write_ios_icon(set: &Path) -> Result<(), String> {
+    const PX: u32 = 1024;
+    let rgba = rgba(Frame::Square, PX).ok_or("couldn't draw the icon")?;
+    // No alpha channel: iOS wants app icons opaque.
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    image::ImageEncoder::write_image(image::codecs::png::PngEncoder::new(&mut out), &rgb, PX, PX, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    write_file(&set.join("icon-1024.png"), &out)?;
+    write_file(
+        &set.join("Contents.json"),
+        br#"{
+  "images" : [
+    { "filename" : "icon-1024.png", "idiom" : "universal", "platform" : "ios", "size" : "1024x1024" }
+  ],
+  "info" : { "author" : "better-solitaire", "version" : 1 }
+}
+"#,
+    )
+}
+
 /// The Linux icon name (also the desktop file's and the app id).
 pub const LINUX_NAME: &str = "better-solitaire";
 
@@ -302,5 +339,14 @@ mod tests {
             end = offset + size;
         }
         assert_eq!(end, ico.len(), "nothing after the last image");
+    }
+
+    #[test]
+    fn the_ios_icon_is_square_to_the_corners() {
+        let px = 128;
+        let pixels = rgba(Frame::Square, px).expect("draws");
+        for (x, y) in [(0, 0), (px - 1, 0), (0, px - 1), (px - 1, px - 1)] {
+            assert_eq!(pixels[((y * px + x) * 4 + 3) as usize], 255, "corner {x},{y} should be opaque");
+        }
     }
 }
