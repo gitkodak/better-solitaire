@@ -258,6 +258,38 @@ fn kind_moves(kind: GameKind, game: &Game, pyr: &pyramid::Game, fc: &freecell::G
     }
 }
 
+/// Lays out `count` items in rows that wrap at the available width.
+/// egui's `horizontal_wrapped` only wraps widgets whose size it knows
+/// before placing them, not framed groups like the Appearance choices,
+/// so this remembers each item's width from the frame before (redrawing
+/// once when a width changes, so a wrong first guess isn't seen).
+fn wrapped_rows(ui: &mut egui::Ui, id: egui::Id, count: usize, mut item: impl FnMut(&mut egui::Ui, usize)) {
+    let avail = ui.available_width();
+    let gap = ui.spacing().item_spacing.x;
+    let known: Vec<f32> = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let mut widths = vec![0.0; count];
+    let mut next = 0;
+    while next < count {
+        ui.horizontal(|ui| {
+            let mut used = 0.0;
+            while next < count {
+                let w = known.get(next).copied().unwrap_or(0.0);
+                if used > 0.0 && used + gap + w > avail {
+                    break;
+                }
+                let width = ui.scope(|ui| item(ui, next)).response.rect.width();
+                widths[next] = width;
+                used += if used > 0.0 { gap + width } else { width };
+                next += 1;
+            }
+        });
+    }
+    if widths != known {
+        ui.data_mut(|d| d.insert_temp(id, widths));
+        ui.ctx().request_discard("wrapped rows measured");
+    }
+}
+
 /// On a phone or tablet, makes a window a full-screen page, scrolling
 /// what doesn't fit. The desktop leaves windows as they are.
 fn fit_screen<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window<'a> {
@@ -3747,26 +3779,28 @@ impl SolitaireApp {
         };
 
         ui.label(egui::RichText::new("Cards").strong());
-        ui.horizontal_wrapped(|ui| {
-            for deck in art::Deck::ALL {
-                let mut ids = Vec::new();
-                for (r, s) in [(13, Suit::Hearts), (10, Suit::Spades)] {
-                    ids.push(self.textures.thumb(&ctx, format!("{deck:?}-{r}-{s:?}"), px, || art::card_svg(r, s, deck)));
-                }
-                let clicked = pick(ui, self.deck == deck, &mut |ui| {
-                    let hit = ui.horizontal(|ui| ids.iter().fold(false, |hit, id| thumb(ui, *id) | hit)).inner;
-                    ui.label(deck.name());
-                    hit
-                });
-                if clicked {
-                    self.deck = deck;
-                }
+        wrapped_rows(ui, egui::Id::unique("appearance-decks"), art::Deck::ALL.len(), |ui, i| {
+            let deck = art::Deck::ALL[i];
+            let mut ids = Vec::new();
+            for (r, s) in [(13, Suit::Hearts), (10, Suit::Spades)] {
+                ids.push(self.textures.thumb(&ctx, format!("{deck:?}-{r}-{s:?}"), px, || art::card_svg(r, s, deck)));
+            }
+            let clicked = pick(ui, self.deck == deck, &mut |ui| {
+                let hit = ui.horizontal(|ui| ids.iter().fold(false, |hit, id| thumb(ui, *id) | hit)).inner;
+                ui.label(deck.name());
+                hit
+            });
+            if clicked {
+                self.deck = deck;
             }
         });
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Table").strong());
-        ui.horizontal_wrapped(|ui| {
-            for bg in Background::ALL {
+        // The built-in tables, then the player's own picture once there is one.
+        let own = if self.picture.is_some() { self.picture_texture() } else { None };
+        let tables = Background::ALL.len() + usize::from(own.is_some());
+        wrapped_rows(ui, egui::Id::unique("appearance-tables"), tables, |ui, i| {
+            if let Some(&bg) = Background::ALL.get(i) {
                 let id = self.bg_texture(&ctx, bg);
                 let swatch = egui::Image::new((id, vec2(84.0, 56.0)))
                     .uv(Rect::from_min_max(pos2(0.0, 0.0), pos2(0.6, 0.4)))
@@ -3780,10 +3814,7 @@ impl SolitaireApp {
                 if clicked {
                     self.table = Table::Builtin(bg);
                 }
-            }
-            // The player's own picture, once there is one.
-            let own = if self.picture.is_some() { self.picture_texture() } else { None };
-            if let Some((id, px_size)) = own {
+            } else if let Some((id, px_size)) = own {
                 let size = vec2(84.0, 56.0);
                 let swatch = egui::Image::new((id, size))
                     .uv(picture::uv_for(PictureMode::Fill, size, px_size))
@@ -3827,8 +3858,11 @@ impl SolitaireApp {
         }
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Card back").strong());
-        ui.horizontal_wrapped(|ui| {
-            for back in art::Back::ALL {
+        // The built-in backs, then the player's own picture once there is one.
+        let own_back = self.textures.picture_back_thumb(&ctx, px);
+        let backs = art::Back::ALL.len() + usize::from(own_back.is_some());
+        wrapped_rows(ui, egui::Id::unique("appearance-backs"), backs, |ui, i| {
+            if let Some(&back) = art::Back::ALL.get(i) {
                 let id = self.textures.thumb(&ctx, format!("{back:?}"), px, || art::back_svg(back));
                 let clicked = pick(ui, self.back == CardBack::Design(back), &mut |ui| {
                     let hit = thumb(ui, id);
@@ -3838,9 +3872,7 @@ impl SolitaireApp {
                 if clicked {
                     self.back = CardBack::Design(back);
                 }
-            }
-            // The player's own picture, once there is one.
-            if let Some(id) = self.textures.picture_back_thumb(&ctx, px) {
+            } else if let Some(id) = own_back {
                 let clicked = pick(ui, self.back == CardBack::Picture, &mut |ui| {
                     let hit = thumb(ui, id);
                     ui.small("Your picture");
@@ -4261,6 +4293,34 @@ impl eframe::App for SolitaireApp {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    /// Framed groups wider in total than the screen wrap onto more rows
+    /// rather than running off the edge (the Appearance choices on a
+    /// phone). Two passes: the first measures, as in the app.
+    #[test]
+    fn wrapped_rows_keep_framed_groups_on_a_phone_screen() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(448.0, 997.0));
+        let mut rects = Vec::new();
+        for _ in 0..3 {
+            rects.clear();
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| {
+                wrapped_rows(ui, egui::Id::unique("test-rows"), 5, |ui, _| {
+                    let shown = egui::Frame::new().inner_margin(6.0).show(ui, |ui| {
+                        ui.allocate_exact_size(vec2(128.0, 60.0), Sense::hover());
+                    });
+                    rects.push(shown.response.rect);
+                });
+            });
+        }
+        assert_eq!(rects.len(), 5);
+        for r in &rects {
+            assert!(r.right() <= screen.right() + 0.5, "off the right edge: {r:?}");
+        }
+        let rows = rects.iter().map(|r| r.top().round() as i32).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(rows.len(), 2, "three to a row, then two: {rects:?}");
+    }
 
     #[test]
     fn rage_tint_builds_then_drains_before_the_animation() {
