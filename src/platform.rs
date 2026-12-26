@@ -13,6 +13,10 @@ pub const PICKS_PICTURES: bool = !MOBILE;
 /// over the whole screen). Phones and tablets have one screen-sized window.
 pub const SEPARATE_WINDOWS: bool = !MOBILE;
 
+/// How much more of each face-up card shows down a column: phones have
+/// height to spare, and the Jumbo deck's corner index needs it.
+pub const FAN_STRETCH: f32 = if MOBILE { 1.26 } else { 1.0 };
+
 /// Asks for a picture; None if cancelled or if there is no picker here.
 pub fn pick_picture(title: &str) -> Option<PathBuf> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

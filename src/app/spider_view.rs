@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind
 
 use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
+use crate::platform;
 use crate::sound::Sound;
 use crate::cards::Card;
 use crate::job::Job;
@@ -56,7 +57,7 @@ impl SpLayout {
         let left = area.left() + ((area.width() - board_w) / 2.0).max(gap);
         let top = area.top() + gap;
         let tab_y = top + h + gap * 1.5;
-        let (fan_down, fan_up) = (h * 0.1, h * 0.25);
+        let (fan_down, fan_up) = (h * 0.1, h * 0.25 * platform::FAN_STRETCH);
         let avail = area.bottom() - gap - tab_y;
         let mut scale = [1.0; COLS];
         for (i, col) in board.cols.iter().enumerate() {

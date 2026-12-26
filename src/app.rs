@@ -329,7 +329,7 @@ impl Layout {
         let top_y = area.top() + gap;
         let tab_y = top_y + h + gap * 1.5;
         let fan_down = h * 0.10;
-        let fan_up = h * 0.27;
+        let fan_up = h * 0.27 * platform::FAN_STRETCH;
         let avail = area.bottom() - gap - tab_y;
         let mut col_scale = [1.0; 7];
         for (i, pile) in board.tableau.iter().enumerate() {

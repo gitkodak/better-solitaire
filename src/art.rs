@@ -36,10 +36,13 @@ pub enum Deck {
     HighContrast,
     /// Big rank and suit in the corner, one large suit symbol in the middle.
     Minimal,
+    /// The biggest corner index: rank and suit fill the strip that shows
+    /// in a fanned column, for phones; small centre art.
+    Jumbo,
 }
 
 impl Deck {
-    pub const ALL: [Deck; 4] = [Deck::Classic, Deck::LargePrint, Deck::HighContrast, Deck::Minimal];
+    pub const ALL: [Deck; 5] = [Deck::Classic, Deck::LargePrint, Deck::HighContrast, Deck::Minimal, Deck::Jumbo];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -47,6 +50,7 @@ impl Deck {
             Deck::LargePrint => "Large print",
             Deck::HighContrast => "High contrast",
             Deck::Minimal => "Minimal",
+            Deck::Jumbo => "Jumbo",
         }
     }
 
@@ -192,6 +196,19 @@ fn corner_index_minimal(rank: u8, s: Suit) -> String {
     )
 }
 
+/// A rank and suit as big as fit across the card and within the visible
+/// strip of a fanned column (about the top third on a phone).
+fn corner_index_jumbo(rank: u8, s: Suit) -> String {
+    let d = Deck::Jumbo;
+    let (size, spacing, x) = if rank == 10 { (90, -10, 70) } else { (112, 0, 62) };
+    format!(
+        r#"<text x="{x}" y="100" font-family="{SANS}" font-size="{size}" font-weight="bold" text-anchor="middle" letter-spacing="{spacing}" fill="{}">{}</text>{}"#,
+        d.ink(s),
+        rank_label(rank),
+        pip(d, s, 182.0, 56.0, 64.0, false)
+    )
+}
+
 /// Pip positions as (column, row fraction). Columns: 0 left, 1 center, 2 right.
 fn pip_layout(rank: u8) -> &'static [(u8, f32)] {
     const T: f32 = 1.0 / 3.0;
@@ -302,6 +319,7 @@ pub fn card_svg(rank: u8, s: Suit, deck: Deck) -> String {
         Deck::LargePrint => corner_index_large(rank, s),
         Deck::HighContrast => corner_index_hc(rank, s),
         Deck::Minimal => corner_index_minimal(rank, s),
+        Deck::Jumbo => corner_index_jumbo(rank, s),
     };
     let mut center = match (deck, rank) {
         // One big symbol, low enough to clear the corner.
@@ -310,9 +328,16 @@ pub fn card_svg(rank: u8, s: Suit, deck: Deck) -> String {
         (_, 2..=10) => pips(deck, rank, s),
         _ => court(deck, rank, s),
     };
-    if matches!(deck, Deck::LargePrint | Deck::HighContrast) {
+    if matches!(deck, Deck::LargePrint | Deck::HighContrast | Deck::Jumbo) {
         // Shrink the centre art to clear the big corner indexes.
-        let k = if rank == 1 { 0.8 } else { 0.72 };
+        let k = match (deck, rank) {
+            (Deck::Jumbo, 1) => 0.6,
+            // Courts are taller in the middle; clear the Q's tail.
+            (Deck::Jumbo, 11..) => 0.42,
+            (Deck::Jumbo, _) => 0.5,
+            (_, 1) => 0.8,
+            _ => 0.72,
+        };
         center = format!(r#"<g transform="translate(125 175) scale({k}) translate(-125 -175)">{center}</g>"#);
     }
     // Minimal keeps only the top-left corner; the rest are mirrored.

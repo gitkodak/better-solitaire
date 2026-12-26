@@ -134,8 +134,8 @@ impl Default for Settings {
             deal: None,
             deal_bag: Vec::new(),
             deal_last: None,
-            // A phone's cards are small: big corner indexes read better.
-            deck: if crate::platform::MOBILE { Deck::LargePrint } else { Deck::Classic },
+            // A phone's cards are small: the biggest corner indexes.
+            deck: if crate::platform::MOBILE { Deck::Jumbo } else { Deck::Classic },
             back: CardBack::Design(Back::BlueLattice),
             back_picture: None,
             back_fit: BackFit::Stretch,
@@ -148,11 +148,12 @@ impl Default for Settings {
 
 // Stable names for the file. Never derive these from Debug: renaming an enum
 // variant must not silently reset everyone's choice.
-const DECKS: [(Deck, &str); 4] = [
+const DECKS: [(Deck, &str); 5] = [
     (Deck::Classic, "classic"),
     (Deck::LargePrint, "large-print"),
     (Deck::HighContrast, "high-contrast"),
     (Deck::Minimal, "minimal"),
+    (Deck::Jumbo, "jumbo"),
 ];
 const BACKS: [(Back, &str); 6] = [
     (Back::BlueLattice, "blue-lattice"),

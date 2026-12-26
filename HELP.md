@@ -337,6 +337,9 @@ Choose the card faces, the card back, and the table:
   colors, red and black.
 - **Minimal**: a big number and suit in the corner and one large suit symbol
   in the middle.
+- **Jumbo**: the biggest corner number and suit, filling the part of each
+  card that shows in a column, with small art in the middle. Phones and
+  tablets start with it.
 - **Card backs**: six colors and patterns, or **your own picture** (a photo
   of the dog, say): click **Choose a picture...** under Card back. Then pick
   how it fits:
