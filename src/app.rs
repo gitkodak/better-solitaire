@@ -258,18 +258,17 @@ fn kind_moves(kind: GameKind, game: &Game, pyr: &pyramid::Game, fc: &freecell::G
     }
 }
 
-/// On a phone or tablet, keeps a window inside the screen, scrolling
+/// On a phone or tablet, makes a window a full-screen page, scrolling
 /// what doesn't fit. The desktop leaves windows as they are.
 fn fit_screen<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window<'a> {
     if !platform::MOBILE {
         return window;
     }
-    let screen = ctx.content_rect();
-    window
-        .collapsible(false)
-        .max_width(screen.width() - 32.0)
-        .max_height(screen.height() - 32.0)
-        .vscroll(true)
+    // A page filling the safe part of the screen: a definite width, so
+    // rows of choices wrap rather than run off the edge, and a scroll bar
+    // when it is taller than the screen.
+    let page = ctx.content_rect().shrink(6.0);
+    window.collapsible(false).resizable(false).anchor(Align2::LEFT_TOP, page.min.to_vec2()).fixed_size(page.size() - vec2(0.0, 40.0)).vscroll(true)
 }
 
 /// Bigger controls and text for fingers rather than a mouse pointer.
@@ -277,23 +276,32 @@ fn fit_screen<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window
 fn touch_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         for font in style.text_styles.values_mut() {
-            font.size *= 1.25;
+            font.size *= 1.4;
         }
         let spacing = &mut style.spacing;
-        spacing.interact_size = vec2(48.0, 44.0);
-        spacing.button_padding = vec2(14.0, 8.0);
-        spacing.item_spacing = vec2(10.0, 10.0);
-        spacing.slider_width = 200.0;
-        spacing.icon_width = 24.0;
-        spacing.icon_width_inner = 14.0;
+        spacing.interact_size = vec2(52.0, 48.0);
+        spacing.button_padding = vec2(16.0, 10.0);
+        spacing.item_spacing = vec2(12.0, 12.0);
+        spacing.window_margin = egui::Margin::same(12);
+        spacing.slider_width = 220.0;
+        spacing.icon_width = 28.0;
+        spacing.icon_width_inner = 16.0;
+        // Scroll bars always drawn, and wide enough to drag: egui's
+        // default floats and fades out until hovered, which never
+        // happens on a touch screen, so nothing says there is more.
+        spacing.scroll = egui::style::ScrollStyle::solid();
+        spacing.scroll.bar_width = 12.0;
     });
 }
+
+/// The gap between columns, as a fraction of the card width.
+const GAP: f32 = 0.12 * platform::GAP_SCALE;
 
 /// The card width actually used: the chosen size, shrunk if needed so all
 /// seven columns (plus margins) fit across the table.
 fn fit_card_width(chosen: f32, area: Rect) -> f32 {
-    // Seven cards, six gaps and two side margins, each gap 0.12 card wide.
-    let widest = area.width() / (7.0 + 8.0 * 0.12);
+    // Seven cards, six gaps and two side margins, each `GAP` card wide.
+    let widest = area.width() / (7.0 + 8.0 * GAP);
     if widest.is_finite() && widest > 0.0 { chosen.min(widest).max(1.0) } else { chosen }
 }
 
@@ -323,7 +331,7 @@ impl Layout {
     fn new(area: Rect, card_w: f32, board: &Board, draw_mode: DrawMode) -> Self {
         let w = fit_card_width(card_w, area);
         let h = w * ASPECT;
-        let gap = w * 0.12;
+        let gap = w * GAP;
         let board_w = 7.0 * w + 6.0 * gap;
         let left = area.left() + ((area.width() - board_w) / 2.0).max(gap);
         let top_y = area.top() + gap;
@@ -2725,6 +2733,15 @@ impl SolitaireApp {
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
+        if platform::MOBILE {
+            // Five buttons across a portrait phone: a little smaller than
+            // the rest of the touch text so they fit.
+            if let Some(font) = ui.style_mut().text_styles.get_mut(&egui::TextStyle::Button) {
+                font.size *= 0.9;
+            }
+            ui.spacing_mut().button_padding.x = 12.0;
+            ui.spacing_mut().item_spacing.x = 8.0;
+        }
         ui.horizontal(|ui| {
             if ui.button("New game").clicked() {
                 self.new_game();
@@ -4197,50 +4214,47 @@ impl eframe::App for SolitaireApp {
             self.rage_overlay(&ctx);
         }
         self.trash_overlay(&ctx);
+        // Each window's own settings go inside `fit_screen`, which comes
+        // last so that on a phone its full-screen page wins over them.
         let mut open = self.show_menu;
-        fit_screen(egui::Window::new("Menu"), &ctx)
+        fit_screen(egui::Window::new("Menu").anchor(Align2::RIGHT_TOP, vec2(-8.0, 8.0)).resizable(false), &ctx)
             .open(&mut open)
-            .anchor(Align2::RIGHT_TOP, vec2(-8.0, 8.0))
-            .resizable(false)
             .show(&ctx, |ui| self.mobile_menu_ui(ui));
         self.show_menu &= open;
-        // Fitted last, so that on a phone its limits win over these.
         fit_screen(egui::Window::new("Better Solitaire Help").default_size([600.0, 640.0]).max_width(900.0).vscroll(true), &ctx)
             .open(&mut self.show_help)
             .show(&ctx, help::help_ui);
         let mut open = self.show_records;
-        fit_screen(egui::Window::new("Records"), &ctx).open(&mut open).resizable(false).show(&ctx, |ui| self.records_ui(ui));
+        fit_screen(egui::Window::new("Records").resizable(false), &ctx).open(&mut open).show(&ctx, |ui| self.records_ui(ui));
         self.show_records = open;
         if !open {
             self.confirm_reset = false;
         }
         let mut open = self.show_settings;
-        fit_screen(egui::Window::new("Settings"), &ctx)
-            .open(&mut open)
-            .resizable(false)
-            .show(&ctx, |ui| {
-                self.settings_ui(ui);
-            });
+        fit_screen(egui::Window::new("Settings").resizable(false), &ctx).open(&mut open).show(&ctx, |ui| {
+            self.settings_ui(ui);
+        });
         self.show_settings = open;
         let mut open = self.show_advanced;
-        fit_screen(egui::Window::new("Advanced options"), &ctx)
+        fit_screen(egui::Window::new("Advanced options").default_size([380.0, 560.0]), &ctx)
             .open(&mut open)
-            .default_size([380.0, 560.0])
             .show(&ctx, |ui| self.advanced_ui(ui));
         self.show_advanced = open;
         let mut open = self.show_appearance;
-        fit_screen(egui::Window::new("Appearance"), &ctx)
+        fit_screen(egui::Window::new("Appearance").resizable(false), &ctx)
             .open(&mut open)
-            .resizable(false)
             .show(&ctx, |ui| self.appearance_ui(ui));
         self.show_appearance = open;
         self.textures.set_style(self.deck, self.back, self.back_image.as_ref().map(|(_, i)| i), self.back_fit);
-        fit_screen(egui::Window::new("About Better Solitaire"), &ctx)
-            .open(&mut self.show_about)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-            .show(&ctx, help::about_ui);
+        fit_screen(
+            egui::Window::new("About Better Solitaire")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)),
+            &ctx,
+        )
+        .open(&mut self.show_about)
+        .show(&ctx, help::about_ui);
     }
 }
 

@@ -17,8 +17,11 @@ use crate::solver::Verdict;
 
 /// The card width actually used: the chosen size, shrunk so eight columns
 /// fit across.
+/// The gap between columns, as a fraction of the card width.
+const GAP: f32 = 0.12 * platform::GAP_SCALE;
+
 pub(super) fn fit_width(chosen: f32, area: Rect) -> f32 {
-    let widest = area.width() / (COLS as f32 + (COLS + 1) as f32 * 0.12);
+    let widest = area.width() / (COLS as f32 + (COLS + 1) as f32 * GAP);
     if widest.is_finite() && widest > 0.0 { chosen.min(widest).max(1.0) } else { chosen }
 }
 
@@ -45,7 +48,7 @@ impl FcLayout {
     pub fn new(area: Rect, card_w: f32, board: &freecell::Board) -> Self {
         let w = fit_width(card_w, area);
         let h = w * ASPECT;
-        let gap = w * 0.12;
+        let gap = w * GAP;
         let board_w = COLS as f32 * w + (COLS - 1) as f32 * gap;
         let left = area.left() + ((area.width() - board_w) / 2.0).max(gap);
         let top = area.top() + gap;

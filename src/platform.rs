@@ -17,6 +17,10 @@ pub const SEPARATE_WINDOWS: bool = !MOBILE;
 /// height to spare, and the Jumbo deck's corner index needs it.
 pub const FAN_STRETCH: f32 = if MOBILE { 1.26 } else { 1.0 };
 
+/// The gap between columns, relative to the desktop's: phones narrow it
+/// so the cards can be wider (seven columns across a portrait phone).
+pub const GAP_SCALE: f32 = if MOBILE { 0.4 } else { 1.0 };
+
 /// Asks for a picture; None if cancelled or if there is no picker here.
 pub fn pick_picture(title: &str) -> Option<PathBuf> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

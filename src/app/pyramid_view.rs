@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind
 
 use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
+use crate::platform;
 use crate::sound::Sound;
 use crate::cards::Card;
 use crate::pyramid::{self, Act, Spot};
@@ -16,9 +17,12 @@ use crate::solver::Verdict;
 
 /// The card width actually used: the chosen size, shrunk so seven cards
 /// fit across and the pyramid (four card heights) fits down.
+/// The gap between cards, as a fraction of the card width.
+const GAP: f32 = 0.12 * platform::GAP_SCALE;
+
 pub(super) fn fit_width(chosen: f32, area: Rect) -> f32 {
-    let by_w = area.width() / (7.0 + 8.0 * 0.12);
-    let by_h = area.height() / (4.0 * ASPECT + 3.0 * 0.12);
+    let by_w = area.width() / (7.0 + 8.0 * GAP);
+    let by_h = area.height() / (4.0 * ASPECT + 3.0 * GAP);
     let widest = by_w.min(by_h);
     if widest.is_finite() && widest > 0.0 { chosen.min(widest).max(1.0) } else { chosen }
 }
@@ -49,7 +53,7 @@ impl PyLayout {
     pub fn new(area: Rect, card_w: f32) -> Self {
         let w = fit_width(card_w, area);
         let h = w * ASPECT;
-        let gap = w * 0.12;
+        let gap = w * GAP;
         let board_w = 7.0 * w + 6.0 * gap;
         let left = area.left() + ((area.width() - board_w) / 2.0).max(gap);
         PyLayout { w, h, gap, left, top: area.top() + gap }

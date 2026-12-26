@@ -20,9 +20,12 @@ pub fn init(app: &AndroidApp) {
     let _ = APP.set(app.clone());
 }
 
-/// WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout():
-/// the status, navigation and caption bars, and the camera cutout.
-const SYSTEM_BARS_AND_CUTOUT: i32 = 1 | 2 | 4 | 128;
+/// WindowInsets.Type: systemBars() (the status, navigation and caption
+/// bars, 1 | 2 | 4), mandatorySystemGestures() (32: the strips along the
+/// top and bottom edges where a swipe or even a tap goes to the system,
+/// pulling down the notification shade; deeper than the bars) and
+/// displayCutout() (128: the camera).
+const KEEP_CLEAR_OF: i32 = 1 | 2 | 4 | 32 | 128;
 
 /// Pixels the system covers along each edge: left, top, right, bottom.
 /// None if the window isn't laid out yet or a call fails.
@@ -61,7 +64,7 @@ pub fn system_insets() -> Option<[i32; 4]> {
                     &insets,
                     jni_str!("getInsets"),
                     jni_sig!("(I)Landroid/graphics/Insets;"),
-                    &[JValue::Int(SYSTEM_BARS_AND_CUTOUT)],
+                    &[JValue::Int(KEEP_CLEAR_OF)],
                 )?
                 .l()?;
             let mut side = |name| env.get_field(&sides, name, jni_sig!("I")).and_then(|v| v.i());
