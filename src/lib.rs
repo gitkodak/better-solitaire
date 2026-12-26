@@ -1,6 +1,8 @@
 //! Better Solitaire. The desktop program (src/main.rs) and the iOS and
 //! Android wrappers (mobile/) all start the game from here.
 
+#[cfg(target_os = "android")]
+mod android;
 mod anim;
 mod app;
 mod art;
@@ -133,6 +135,7 @@ pub fn android_main(app: AndroidApp) {
     if let Some(dir) = app.internal_data_path() {
         settings::set_platform_dir(dir);
     }
+    android::init(&app);
     let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
     if let Err(e) = run(options) {
         eprintln!("Better Solitaire stopped: {e}");

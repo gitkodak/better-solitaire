@@ -660,6 +660,10 @@ pub struct SolitaireApp {
     show_about: bool,
     /// The phone and tablet menu (see `mobile_menu_ui`).
     show_menu: bool,
+    /// Android: the system's insets, when they were read, and the screen
+    /// size they were read for (see `raw_input_hook`).
+    #[cfg(target_os = "android")]
+    insets: Option<(Instant, Option<Vec2>, Option<egui::SafeAreaInsets>)>,
     show_appearance: bool,
     show_settings: bool,
     table: Table,
@@ -1167,6 +1171,8 @@ impl SolitaireApp {
             show_appearance: demo == "appearance",
             show_settings: demo == "settings",
             show_menu: false,
+            #[cfg(target_os = "android")]
+            insets: None,
             table: saved.table,
             picture: saved.picture.clone(),
             picture_mode: saved.picture_mode,
@@ -3943,6 +3949,31 @@ impl ActiveCelebration {
 }
 
 impl eframe::App for SolitaireApp {
+    /// Android: tells egui which edges the system bars and camera cutout
+    /// cover, so the toolbar and status bar stay clear of them. Asked
+    /// again when the screen turns, and every so often in case they change.
+    #[cfg(target_os = "android")]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let size = raw_input.screen_rect.map(|r| r.size());
+        let stale = self.insets.as_ref().is_none_or(|(at, was, _)| *was != size || at.elapsed() > Duration::from_secs(2));
+        if stale {
+            let ppp = ctx.pixels_per_point();
+            let found = crate::android::system_insets().map(|[l, t, r, b]| {
+                egui::SafeAreaInsets(egui::epaint::MarginF32 {
+                    left: l as f32 / ppp,
+                    top: t as f32 / ppp,
+                    right: r as f32 / ppp,
+                    bottom: b as f32 / ppp,
+                })
+            });
+            let keep = found.or_else(|| self.insets.as_ref().and_then(|i| i.2));
+            self.insets = Some((Instant::now(), size, keep));
+        }
+        if let Some((_, _, Some(insets))) = &self.insets {
+            raw_input.safe_area_insets = Some(*insets);
+        }
+    }
+
     /// Transparent, so the celebration overlay window can be see-through.
     /// The game window itself is fully covered by its panels.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -4132,6 +4163,12 @@ impl eframe::App for SolitaireApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // Felt under the system bars and camera cutout too, where the
+        // panels (kept inside the safe area) don't reach.
+        if platform::MOBILE {
+            let ctx = ui.ctx();
+            ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.viewport_rect(), 0.0, FELT);
+        }
         egui::Panel::top("toolbar")
             .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(6.0))
             .show(ui, |ui| self.toolbar(ui));

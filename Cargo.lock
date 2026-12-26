@@ -472,6 +472,7 @@ dependencies = [
  "eframe",
  "epaint_default_fonts",
  "image",
+ "jni",
  "muda",
  "resvg",
  "rfd",

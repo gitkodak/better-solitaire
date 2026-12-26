@@ -134,7 +134,8 @@ impl Default for Settings {
             deal: None,
             deal_bag: Vec::new(),
             deal_last: None,
-            deck: Deck::Classic,
+            // A phone's cards are small: big corner indexes read better.
+            deck: if crate::platform::MOBILE { Deck::LargePrint } else { Deck::Classic },
             back: CardBack::Design(Back::BlueLattice),
             back_picture: None,
             back_fit: BackFit::Stretch,
