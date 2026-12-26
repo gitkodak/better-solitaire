@@ -43,7 +43,11 @@ Windows builds (downloadable from the run's page as artifacts):
   through the desktop portal, and the graphics and windowing libraries are
   loaded at run time. Sound needs ALSA: `libasound2-dev` to build (CI
   installs it), and `libasound2`, which every desktop distribution has, to
-  run.
+  run. Under Wayland the game runs through XWayland when it's there
+  (`use_xwayland` in `lib.rs`): Wayland won't tell a window where it is or
+  let one be placed, so cards couldn't fly outside the window.
+  `BETTER_SOLITAIRE_WAYLAND=1` keeps native Wayland, sharper with
+  fractional scaling, with the cards kept inside the window.
 - **Windows**: a zip with `Better Solitaire.exe` (no console window, see
   `windows_subsystem` in `main.rs`). The .exe's icon comes from the app
   itself: build, `better_solitaire.exe --write-ico <file>`, then build
@@ -65,7 +69,10 @@ for the commit before tagging. The actions are pinned to commit hashes; update t
 Locally, `cargo clippy --release --all-targets --target
 x86_64-pc-windows-msvc -- -D warnings` (and the same for
 `x86_64-unknown-linux-gnu`) catches code that only breaks on the other
-platforms, without their linkers (`rustup target add` both first).
+platforms, without their linkers (`rustup target add` both first). From
+Windows or macOS the Linux check needs a stand-in for pkg-config, which
+ALSA's build asks for: a script that prints `-lasound`, named in
+`PKG_CONFIG`, with `PKG_CONFIG_ALLOW_CROSS=1`.
 
 ## iOS and Android
 

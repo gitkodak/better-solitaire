@@ -40,6 +40,13 @@ pub use winit::platform::android::activity::AndroidApp;
 pub fn run(#[allow(unused_mut)] mut options: eframe::NativeOptions) -> eframe::Result {
     #[cfg(windows)]
     see_through_on_windows(&mut options);
+    #[cfg(target_os = "linux")]
+    if use_xwayland() {
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        options.event_loop_builder = Some(Box::new(|builder| {
+            builder.with_x11();
+        }));
+    }
     eframe::run_native("Better Solitaire", options, Box::new(|cc| Ok(Box::new(app::SolitaireApp::new(cc)))))
 }
 
@@ -54,6 +61,18 @@ fn see_through_on_windows(options: &mut eframe::NativeOptions) {
         setup.instance_descriptor.backends = wgpu::Backends::DX12;
         setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
     }
+}
+
+/// Wayland won't tell a window where it is on screen, or let one be put at
+/// a chosen spot, so the celebration overlay can't line up with the game and
+/// cards couldn't leave the window. Under a Wayland desktop, run through its
+/// X11 layer (XWayland) when there is one, where both work.
+/// `BETTER_SOLITAIRE_WAYLAND=1` keeps native Wayland (sharper with fractional
+/// scaling; cards then stay inside the window).
+#[cfg(target_os = "linux")]
+fn use_xwayland() -> bool {
+    let set = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("BETTER_SOLITAIRE_WAYLAND")
 }
 
 /// The desktop program: a window of its own, plus the packaging switches

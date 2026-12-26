@@ -318,7 +318,8 @@ Records, and Help.
   the show.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table
-  to skip the celebration.
+  to skip the celebration. On a Linux Wayland desktop this needs XWayland,
+  which the game uses automatically when it's installed.
 - **Sound effects** and **Volume**: turn the sounds off, or press **M**
   any time. Moving the volume slider plays a sample at the new level.
 - **Advanced…**: every sound in the game, grouped. Press **Play** to hear
