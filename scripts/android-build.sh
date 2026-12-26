@@ -2,7 +2,8 @@
 # Builds the Android app: the Rust library for each ABI (cargo-ndk), the
 # launcher icons, then the APK (Gradle).
 # Usage: scripts/android-build.sh [--release] [--install]
-#   --release  a release APK (still signed with the debug key for now)
+#   --release  a release APK, signed with the project key when ANDROID_KEYSTORE
+#              and ANDROID_KEYSTORE_PASSWORD are set (else the debug key)
 #   --install  install it on the connected device or emulator (adb)
 #
 # Needs: the Android SDK and NDK (ANDROID_HOME, and ANDROID_NDK_HOME or an

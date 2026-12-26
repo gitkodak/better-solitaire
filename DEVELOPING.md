@@ -107,10 +107,28 @@ What differs on phones and tablets is in `src/platform.rs`:
   from the activity);
 - fonts: `render::font_database` adds egui's built-in Ubuntu Light and
   points the generic serif and sans families at fonts that exist, so card
-  ranks draw even where fontdb finds no system fonts (Android).
+  ranks draw even where fontdb finds no system fonts (Android);
+- the screen: touch-sized controls and text (`touch_style`), cards as big
+  as fit, a short toolbar with the rest under **Menu**
+  (`mobile_menu_ui`), and windows kept on screen (`fit_screen`). Android
+  draws edge to edge, so `src/android.rs` asks it over JNI which edges
+  the system bars and camera cutout cover and the app hands that to egui
+  as the safe area (`raw_input_hook`); egui-winit does this itself on
+  iOS.
 
-CI builds the release APK (signed with the debug key until there is an
-upload key) and the iOS simulator app, and lints both. To lint locally:
+CI builds the release APK and the iOS simulator app, and lints both.
+
+The APK is signed with the project's release key, so each version
+installs over the last; Android refuses an update signed with a
+different key. CI has it as two repository secrets,
+`ANDROID_KEYSTORE_BASE64` (the PKCS12 keystore, base64) and
+`ANDROID_KEYSTORE_PASSWORD`; the key's alias is `better-solitaire`. A tag
+build fails without them, and every signed build checks the APK carries
+the certificate pinned in `build.yml` (SHA-256 `335c6226...51e94705`).
+To sign a local build, set `ANDROID_KEYSTORE` to the keystore's path and
+`ANDROID_KEYSTORE_PASSWORD`; without them Gradle uses the debug key. The
+keystore itself is not in the repository: if it is lost, every phone has
+to uninstall (losing its records) before it can take a newer version. To lint locally:
 `cargo clippy --release --all-targets --target aarch64-apple-ios -- -D
 warnings` and `cargo clippy --release -p better_solitaire_android --target
 aarch64-linux-android -- -D warnings` (`rustup target add` both first).

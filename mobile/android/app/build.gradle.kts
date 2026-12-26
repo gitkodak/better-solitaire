@@ -15,12 +15,27 @@ android {
         versionName = "0.3.1"
     }
 
+    // Release builds are signed with the project's own key when it is
+    // given (CI has it as secrets; see DEVELOPING.md), so each version
+    // installs over the last. Without it they fall back to the debug key,
+    // which differs from machine to machine.
+    val releaseKey = System.getenv("ANDROID_KEYSTORE")?.takeIf { it.isNotEmpty() }
+    signingConfigs {
+        if (releaseKey != null) {
+            create("release") {
+                storeFile = file(releaseKey)
+                storeType = "pkcs12"
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias = "better-solitaire"
+                keyPassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Until there is a real upload key, release builds are signed
-            // with the debug key so they install for testing.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (releaseKey != null) "release" else "debug")
         }
     }
 
