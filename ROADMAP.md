@@ -161,13 +161,12 @@
   winnable, Spider and Yukon need their own solvers)
 - Signed Windows builds (no SmartScreen warning), a Linux AppImage or
   Flatpak, ARM builds for both
-- **iOS and Android**: the scaffolding is done (see Done). Still to do:
-  run them on real devices and simulators; a touch-friendly layout for
-  portrait phones (the toolbar is far too wide), bigger touch targets,
-  long-press instead of hover tooltips; the notch and home-bar safe areas;
-  photo pickers for the table and card back pictures; check the game is
-  saved when the app goes to the background; release signing (an Android
-  upload key, an Apple developer team) and store listings
+- **Phones and tablets**: the scaffolding is done (see Done), and the
+  Android app runs on a real phone with sound, touch-sized controls and
+  the safe areas (on the `mobile-fixes` branch). The status, the known
+  problems and the plan for handling the differences between platforms
+  are in PLATFORMS.md. Beyond that plan: release signing for Apple (a
+  developer team) and store listings
 - **A stronger Spider solver**: four-suit deals are never proven winnable
   yet (so 4 suits has no Easy/Medium/Hard, only random deals and best-guess
   hints), and about 45% of two-suit deals go unproven

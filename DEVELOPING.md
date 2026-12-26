@@ -1,7 +1,8 @@
 # Developing Better Solitaire
 
 Notes for working on the game. Player-facing help lives in HELP.md (it is
-compiled into the app); plans live in ROADMAP.md.
+compiled into the app); plans live in ROADMAP.md; the differences between
+desktops, phones and tablets, and the plan for them, in PLATFORMS.md.
 
 ## Building and running
 
@@ -75,6 +76,9 @@ ALSA's build asks for: a script that prints `-lasound`, named in
 `PKG_CONFIG`, with `PKG_CONFIG_ALLOW_CROSS=1`.
 
 ## iOS and Android
+
+Where the phone work stands, its known problems, the plan, and how to
+test on an Android phone from the Mac or Windows: PLATFORMS.md.
 
 The game is a library (`src/lib.rs`, `run`); three things start it:
 
