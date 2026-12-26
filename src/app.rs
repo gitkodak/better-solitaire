@@ -4172,15 +4172,21 @@ impl eframe::App for SolitaireApp {
             let ctx = ui.ctx();
             ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.viewport_rect(), 0.0, FELT);
         }
-        egui::Panel::top("toolbar")
-            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(6.0))
-            .show(ui, |ui| self.toolbar(ui));
-        egui::Panel::bottom("status")
-            .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(10, 4)))
-            .show(ui, |ui| self.status_bar(ui));
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(FELT))
-            .show(ui, |ui| self.board_ui(ui));
+        // The root Ui covers the whole screen, under any system bars or
+        // camera cutout too; the panels go in the part that is clear of
+        // them (all of it on the desktop).
+        let safe = ui.ctx().content_rect();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
+            egui::Panel::top("toolbar")
+                .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(6.0))
+                .show(ui, |ui| self.toolbar(ui));
+            egui::Panel::bottom("status")
+                .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(10, 4)))
+                .show(ui, |ui| self.status_bar(ui));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(FELT))
+                .show(ui, |ui| self.board_ui(ui));
+        });
         let ctx = ui.ctx().clone();
         self.paint_rage_tint(&ctx);
         self.show_celebration(&ctx);

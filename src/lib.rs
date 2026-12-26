@@ -140,4 +140,8 @@ pub fn android_main(app: AndroidApp) {
     if let Err(e) = run(options) {
         eprintln!("Better Solitaire stopped: {e}");
     }
+    // Android may start the activity again in this same process, but winit
+    // makes one event loop per process, so a second start would hang on a
+    // black screen. Ending the process means each start gets a new one.
+    std::process::exit(0);
 }
