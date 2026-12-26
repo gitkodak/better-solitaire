@@ -258,6 +258,37 @@ fn kind_moves(kind: GameKind, game: &Game, pyr: &pyramid::Game, fc: &freecell::G
     }
 }
 
+/// On a phone or tablet, keeps a window inside the screen, scrolling
+/// what doesn't fit. The desktop leaves windows as they are.
+fn fit_screen<'a>(window: egui::Window<'a>, ctx: &egui::Context) -> egui::Window<'a> {
+    if !platform::MOBILE {
+        return window;
+    }
+    let screen = ctx.content_rect();
+    window
+        .collapsible(false)
+        .max_width(screen.width() - 32.0)
+        .max_height(screen.height() - 32.0)
+        .vscroll(true)
+}
+
+/// Bigger controls and text for fingers rather than a mouse pointer.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn touch_style(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
+        for font in style.text_styles.values_mut() {
+            font.size *= 1.25;
+        }
+        let spacing = &mut style.spacing;
+        spacing.interact_size = vec2(48.0, 44.0);
+        spacing.button_padding = vec2(14.0, 8.0);
+        spacing.item_spacing = vec2(10.0, 10.0);
+        spacing.slider_width = 200.0;
+        spacing.icon_width = 24.0;
+        spacing.icon_width_inner = 14.0;
+    });
+}
+
 /// The card width actually used: the chosen size, shrunk if needed so all
 /// seven columns (plus margins) fit across the table.
 fn fit_card_width(chosen: f32, area: Rect) -> f32 {
@@ -627,6 +658,8 @@ pub struct SolitaireApp {
     demo_pyr_win: bool,
     show_help: bool,
     show_about: bool,
+    /// The phone and tablet menu (see `mobile_menu_ui`).
+    show_menu: bool,
     show_appearance: bool,
     show_settings: bool,
     table: Table,
@@ -923,9 +956,11 @@ fn demo_pyramid_win_board() -> pyramid::Board {
 
 impl SolitaireApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Only the macOS menu bar needs it.
-        #[cfg(not(target_os = "macos"))]
+        // Only the macOS menu bar and the touch style need it.
+        #[cfg(not(any(target_os = "macos", target_os = "android", target_os = "ios")))]
         let _ = cc;
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        touch_style(&cc.egui_ctx);
         let demo = std::env::var("BETTER_SOLITAIRE_DEMO").unwrap_or_default();
         let dev = help::dev_mode();
         // Demo runs leave the real settings and records alone, unless a
@@ -1055,7 +1090,9 @@ impl SolitaireApp {
             difficulty,
             game_difficulty,
             draw_mode,
-            card_w: saved.card_w.clamp(MIN_CARD_W, MAX_CARD_W),
+            // A phone's screen is small enough that cards are always as
+            // big as it fits (there's no card size slider there).
+            card_w: if platform::MOBILE { MAX_CARD_W } else { saved.card_w.clamp(MIN_CARD_W, MAX_CARD_W) },
             anim_ms: saved.anim_ms.min(MAX_ANIM_MS),
             celebrate_outside: saved.celebrate_outside,
             textures: CardTextures::new(),
@@ -1129,6 +1166,7 @@ impl SolitaireApp {
             show_about: demo == "about",
             show_appearance: demo == "appearance",
             show_settings: demo == "settings",
+            show_menu: false,
             table: saved.table,
             picture: saved.picture.clone(),
             picture_mode: saved.picture_mode,
@@ -2707,75 +2745,17 @@ impl SolitaireApp {
             {
                 self.rage_quit();
             }
-            let unlocked = self.stuck_unlocked() && !busy && !won;
-            let stuck_tip = if unlocked {
-                "Ask whether this game can still be won".to_string()
-            } else {
-                format!(
-                    "Opens up after {} minutes and {} moves in a game",
-                    STUCK_MIN_TIME.as_secs() / 60,
-                    STUCK_MIN_MOVES
-                )
-            };
-            if ui
-                .add_enabled(unlocked && self.stuck_job.is_none(), egui::Button::new("Am I stuck?"))
-                .on_hover_text(&stuck_tip)
-                .on_disabled_hover_text(&stuck_tip)
-                .clicked()
-            {
-                self.ask_stuck();
-            }
-            ui.separator();
-            let mut kind = self.kind;
-            egui::ComboBox::from_id_salt("game")
-                .selected_text(kind.name())
-                .width(80.0)
-                .show_ui(ui, |ui| {
-                    for k in GameKind::ALL {
-                        ui.selectable_value(&mut kind, k, k.name()).on_hover_text(k.describe());
+            if platform::MOBILE {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Menu").clicked() {
+                        self.show_menu = !self.show_menu;
                     }
                 });
-            if kind != self.kind {
-                self.set_kind(kind);
+                return;
             }
-            if self.kind == GameKind::Spider {
-                ui.label("Suits");
-                let mut suits = self.spider_suits;
-                for s in Suits::ALL {
-                    ui.selectable_value(&mut suits, s, s.id()).on_hover_text(s.name());
-                }
-                if suits != self.spider_suits {
-                    self.set_spider_suits(suits);
-                }
-            }
-            if self.kind == GameKind::Klondike {
-                ui.label("Draw");
-                let mut mode = self.draw_mode;
-                ui.selectable_value(&mut mode, DrawMode::One, "1");
-                ui.selectable_value(&mut mode, DrawMode::Three, "3");
-                if mode != self.draw_mode {
-                    self.set_draw_mode(mode);
-                }
-            }
+            self.stuck_button(ui);
             ui.separator();
-            let mut level = self.difficulty;
-            egui::ComboBox::from_id_salt("difficulty")
-                .selected_text(level.name())
-                .show_ui(ui, |ui| {
-                    for d in Difficulty::ALL {
-                        ui.selectable_value(&mut level, d, d.name()).on_hover_text(d.describe());
-                    }
-                })
-                .response
-                .on_hover_text(self.difficulty.describe());
-            if level != self.difficulty {
-                self.set_difficulty(level);
-            }
-            let draw_differs = (self.kind == GameKind::Klondike && self.draw_mode != self.game.draw_mode)
-                || (self.kind == GameKind::Spider && self.spider_suits != self.sp.suits);
-            if self.kind != self.playing || draw_differs || self.difficulty != self.game_difficulty {
-                ui.weak("(next game)");
-            }
+            self.game_choices(ui, false);
             ui.separator();
             ui.spacing_mut().slider_width = 90.0;
             ui.add(egui::Slider::new(&mut self.card_w, MIN_CARD_W..=MAX_CARD_W).show_value(false))
@@ -2816,10 +2796,156 @@ impl SolitaireApp {
         });
     }
 
+    /// "Am I stuck?", which opens up partway into a game.
+    fn stuck_button(&mut self, ui: &mut egui::Ui) {
+        let busy = self.rage.is_some() || self.trash.is_some();
+        let won = self.won();
+        let unlocked = self.stuck_unlocked() && !busy && !won;
+        let stuck_tip = if unlocked {
+            "Ask whether this game can still be won".to_string()
+        } else {
+            format!(
+                "Opens up after {} minutes and {} moves in a game",
+                STUCK_MIN_TIME.as_secs() / 60,
+                STUCK_MIN_MOVES
+            )
+        };
+        if ui
+            .add_enabled(unlocked && self.stuck_job.is_none(), egui::Button::new("Am I stuck?"))
+            .on_hover_text(&stuck_tip)
+            .on_disabled_hover_text(&stuck_tip)
+            .clicked()
+        {
+            self.ask_stuck();
+        }
+        if platform::MOBILE && !unlocked {
+            ui.weak(stuck_tip);
+        }
+    }
+
+    /// Which game, its draw or suits, and how hard: the next game's. With
+    /// `touch` (the phone menu) each choice is a row of buttons rather
+    /// than a drop-down.
+    fn game_choices(&mut self, ui: &mut egui::Ui, touch: bool) {
+        let mut kind = self.kind;
+        if touch {
+            ui.horizontal_wrapped(|ui| {
+                for k in GameKind::ALL {
+                    ui.selectable_value(&mut kind, k, k.name());
+                }
+            });
+        } else {
+            egui::ComboBox::from_id_salt("game")
+                .selected_text(kind.name())
+                .width(80.0)
+                .show_ui(ui, |ui| {
+                    for k in GameKind::ALL {
+                        ui.selectable_value(&mut kind, k, k.name()).on_hover_text(k.describe());
+                    }
+                });
+        }
+        if kind != self.kind {
+            self.set_kind(kind);
+        }
+        let mut variant = |ui: &mut egui::Ui| {
+            if self.kind == GameKind::Spider {
+                ui.label("Suits");
+                let mut suits = self.spider_suits;
+                for s in Suits::ALL {
+                    ui.selectable_value(&mut suits, s, s.id()).on_hover_text(s.name());
+                }
+                if suits != self.spider_suits {
+                    self.set_spider_suits(suits);
+                }
+            }
+            if self.kind == GameKind::Klondike {
+                ui.label("Draw");
+                let mut mode = self.draw_mode;
+                ui.selectable_value(&mut mode, DrawMode::One, "1");
+                ui.selectable_value(&mut mode, DrawMode::Three, "3");
+                if mode != self.draw_mode {
+                    self.set_draw_mode(mode);
+                }
+            }
+        };
+        if touch {
+            ui.horizontal(variant);
+        } else {
+            variant(ui);
+            ui.separator();
+        }
+        let mut level = self.difficulty;
+        if touch {
+            ui.horizontal_wrapped(|ui| {
+                for d in Difficulty::ALL {
+                    ui.selectable_value(&mut level, d, d.name());
+                }
+            });
+            ui.weak(level.describe());
+        } else {
+            egui::ComboBox::from_id_salt("difficulty")
+                .selected_text(level.name())
+                .show_ui(ui, |ui| {
+                    for d in Difficulty::ALL {
+                        ui.selectable_value(&mut level, d, d.name()).on_hover_text(d.describe());
+                    }
+                })
+                .response
+                .on_hover_text(self.difficulty.describe());
+        }
+        if level != self.difficulty {
+            self.set_difficulty(level);
+        }
+        let draw_differs = (self.kind == GameKind::Klondike && self.draw_mode != self.game.draw_mode)
+            || (self.kind == GameKind::Spider && self.spider_suits != self.sp.suits);
+        if self.kind != self.playing || draw_differs || self.difficulty != self.game_difficulty {
+            ui.weak("(next game)");
+        }
+    }
+
+    /// The phone and tablet menu: everything the desktop toolbar and menus
+    /// have beyond New game, Undo, Hint and Rage quit.
+    fn mobile_menu_ui(&mut self, ui: &mut egui::Ui) {
+        ui.weak(format!("Playing {}", self.deal_name()));
+        self.game_choices(ui, true);
+        ui.separator();
+        self.stuck_button(ui);
+        ui.separator();
+        let open = |ui: &mut egui::Ui, label: &str, flag: &mut bool| {
+            if ui.add(egui::Button::new(label).min_size(vec2(ui.available_width(), 0.0))).clicked() {
+                *flag = true;
+                true
+            } else {
+                false
+            }
+        };
+        let picked = open(ui, "Appearance", &mut self.show_appearance)
+            | open(ui, "Settings", &mut self.show_settings)
+            | open(ui, "Records", &mut self.show_records)
+            | open(ui, "Help", &mut self.show_help)
+            | open(ui, "About Better Solitaire", &mut self.show_about);
+        if self.dev
+            && let Some(cmd) = developer_menu(ui)
+        {
+            self.run_menu_command(&ui.ctx().clone(), cmd);
+        }
+        if picked {
+            self.show_menu = false;
+        }
+    }
+
+    /// Which game and deal this is, for the status bar.
+    fn deal_name(&self) -> String {
+        format!("{} deal #{} ({})", self.playing.name(), self.seed(), self.game_difficulty.name())
+    }
+
     /// Time, moves and score, and which deal this is, along the bottom.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.weak(format!("{} deal #{} ({})", self.playing.name(), self.seed(), self.game_difficulty.name()));
+            // No room on a phone; its menu says which deal this is.
+            if !platform::MOBILE {
+                ui.weak(self.deal_name());
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let secs = self.timer.elapsed().as_secs();
                 let score = scoring::display_score(self.play_points(), secs, self.won());
@@ -4025,20 +4151,25 @@ impl eframe::App for SolitaireApp {
             self.rage_overlay(&ctx);
         }
         self.trash_overlay(&ctx);
-        egui::Window::new("Better Solitaire Help")
+        let mut open = self.show_menu;
+        fit_screen(egui::Window::new("Menu"), &ctx)
+            .open(&mut open)
+            .anchor(Align2::RIGHT_TOP, vec2(-8.0, 8.0))
+            .resizable(false)
+            .show(&ctx, |ui| self.mobile_menu_ui(ui));
+        self.show_menu &= open;
+        // Fitted last, so that on a phone its limits win over these.
+        fit_screen(egui::Window::new("Better Solitaire Help").default_size([600.0, 640.0]).max_width(900.0).vscroll(true), &ctx)
             .open(&mut self.show_help)
-            .default_size([600.0, 640.0])
-            .max_width(900.0)
-            .vscroll(true)
             .show(&ctx, help::help_ui);
         let mut open = self.show_records;
-        egui::Window::new("Records").open(&mut open).resizable(false).show(&ctx, |ui| self.records_ui(ui));
+        fit_screen(egui::Window::new("Records"), &ctx).open(&mut open).resizable(false).show(&ctx, |ui| self.records_ui(ui));
         self.show_records = open;
         if !open {
             self.confirm_reset = false;
         }
         let mut open = self.show_settings;
-        egui::Window::new("Settings")
+        fit_screen(egui::Window::new("Settings"), &ctx)
             .open(&mut open)
             .resizable(false)
             .show(&ctx, |ui| {
@@ -4046,19 +4177,19 @@ impl eframe::App for SolitaireApp {
             });
         self.show_settings = open;
         let mut open = self.show_advanced;
-        egui::Window::new("Advanced options")
+        fit_screen(egui::Window::new("Advanced options"), &ctx)
             .open(&mut open)
             .default_size([380.0, 560.0])
             .show(&ctx, |ui| self.advanced_ui(ui));
         self.show_advanced = open;
         let mut open = self.show_appearance;
-        egui::Window::new("Appearance")
+        fit_screen(egui::Window::new("Appearance"), &ctx)
             .open(&mut open)
             .resizable(false)
             .show(&ctx, |ui| self.appearance_ui(ui));
         self.show_appearance = open;
         self.textures.set_style(self.deck, self.back, self.back_image.as_ref().map(|(_, i)| i), self.back_fit);
-        egui::Window::new("About Better Solitaire")
+        fit_screen(egui::Window::new("About Better Solitaire"), &ctx)
             .open(&mut self.show_about)
             .collapsible(false)
             .resizable(false)
