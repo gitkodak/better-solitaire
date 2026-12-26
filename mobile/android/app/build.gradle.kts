@@ -11,8 +11,8 @@ android {
         // Android 8.0: what wgpu's Vulkan backend and NativeActivity need.
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
     }
 
     buildTypes {
