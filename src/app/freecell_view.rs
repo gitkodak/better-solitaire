@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind
 
 use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
+use crate::sound::Sound;
 use crate::cards::Card;
 use crate::freecell::{self, COLS, CELLS, Loc, Move};
 use crate::job::Job;
@@ -192,6 +193,7 @@ impl SolitaireApp {
     /// gives starting positions for cards that are not where the layout
     /// says (dragged ones).
     pub(super) fn fc_perform(&mut self, overrides: &[(CardKey, Rect)], act: impl FnOnce(&mut freecell::Game) -> bool) -> bool {
+        let counts = self.tally();
         let mut before = self.fc_card_rects(&self.fc_layout());
         before.extend(overrides.iter().copied());
         let changed = act(&mut self.fc);
@@ -206,6 +208,7 @@ impl SolitaireApp {
             }
             self.start_midgame_check();
         }
+        self.move_sound(counts, changed, !overrides.is_empty());
         changed
     }
 
@@ -237,6 +240,7 @@ impl SolitaireApp {
             return;
         }
         self.fc_drag = Some((hit.loc, count, p - hit.rect.min));
+        self.play(Sound::CardPickup);
     }
 
     /// Lands the dragged cards where they overlap a legal spot most, or

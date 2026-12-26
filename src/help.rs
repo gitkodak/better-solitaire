@@ -7,6 +7,7 @@ use crate::difficulty::Difficulty;
 use crate::celebrate::Style as CelebrateStyle;
 use crate::deal::Style as DealStyle;
 use crate::rage::Style as RageStyle;
+use crate::sound::Sound;
 
 pub const HELP_MD: &str = include_str!("../HELP.md");
 
@@ -54,6 +55,8 @@ pub enum MenuCommand {
     DealAs(DealStyle),
     /// Developer: preview this win celebration.
     CelebrateAs(CelebrateStyle),
+    /// Developer: play this sound effect.
+    PlaySound(Sound),
     GameKlondike,
     GamePyramid,
     GameFreeCell,
@@ -118,6 +121,9 @@ impl MenuCommand {
         if let MenuCommand::CelebrateAs(style) = self {
             return format!("celebrate_as_{}", style.id());
         }
+        if let MenuCommand::PlaySound(sound) = self {
+            return format!("play_sound_{}", sound.id());
+        }
         self.plain_id().to_owned()
     }
 
@@ -126,6 +132,7 @@ impl MenuCommand {
             MenuCommand::RageAs(_) => "rage_as",
             MenuCommand::DealAs(_) => "deal_as",
             MenuCommand::CelebrateAs(_) => "celebrate_as",
+            MenuCommand::PlaySound(_) => "play_sound",
             MenuCommand::Help => "help",
             MenuCommand::About => "about",
             MenuCommand::Settings => "settings",
@@ -167,6 +174,9 @@ impl MenuCommand {
         if let Some(style) = id.strip_prefix("celebrate_as_") {
             return CelebrateStyle::from_id(style).map(MenuCommand::CelebrateAs);
         }
+        if let Some(sound) = id.strip_prefix("play_sound_") {
+            return Sound::from_id(sound).map(MenuCommand::PlaySound);
+        }
         MenuCommand::ALL.into_iter().find(|c| c.plain_id() == id)
     }
 }
@@ -176,7 +186,7 @@ pub use native::NativeMenu;
 
 #[cfg(target_os = "macos")]
 mod native {
-    use super::{CelebrateStyle, DealStyle, MenuCommand, RageStyle};
+    use super::{CelebrateStyle, DealStyle, MenuCommand, RageStyle, Sound};
     use crate::difficulty::Difficulty;
     use crate::game::DrawMode;
     use crate::kind::GameKind;
@@ -326,6 +336,16 @@ mod native {
                 for style in CelebrateStyle::ALL {
                     developer.append(&item(C::CelebrateAs(style), &format!("Celebrate: {}", style.name()), None)).ok()?;
                 }
+                developer.append(&PredefinedMenuItem::separator()).ok()?;
+                let sounds = Submenu::new("Play Sound", true);
+                for group in crate::sound::Group::ALL {
+                    let sub = Submenu::new(group.name(), true);
+                    for &s in Sound::ALL.iter().filter(|s| s.group() == group) {
+                        sub.append(&item(C::PlaySound(s), s.id(), None)).ok()?;
+                    }
+                    sounds.append(&sub).ok()?;
+                }
+                developer.append(&sounds).ok()?;
                 // Just before Window and Help, where macOS expects them.
                 menu.insert(&developer, 3).ok()?;
             }
@@ -503,7 +523,8 @@ mod tests {
             .into_iter()
             .chain(RageStyle::ALL.into_iter().map(MenuCommand::RageAs))
             .chain(DealStyle::ALL.into_iter().map(MenuCommand::DealAs))
-            .chain(CelebrateStyle::ALL.into_iter().map(MenuCommand::CelebrateAs));
+            .chain(CelebrateStyle::ALL.into_iter().map(MenuCommand::CelebrateAs))
+            .chain(Sound::ALL.iter().copied().map(MenuCommand::PlaySound));
         let mut ids = Vec::new();
         for c in every {
             assert_eq!(MenuCommand::from_id(&c.id()), Some(c));

@@ -39,6 +39,7 @@ use crate::scoring;
 use crate::spider::{self, Suits};
 use crate::settings::{self, BackFit, CardBack, PictureMode, Settings, Table};
 use crate::solver::{self, Action, Fate, Line, Verdict, ordinal};
+use crate::sound::{self, Audio, Sound};
 
 const FELT: Color32 = Color32::from_rgb(24, 92, 58);
 /// Texture name (and thumbnail key prefix) for the picture card back.
@@ -464,6 +465,32 @@ fn rage_tint(t: f32) -> f32 {
     (build * fade * throb).clamp(0.0, 1.0)
 }
 
+/// Which effect a timed sound belongs to: it is dropped if that effect
+/// ends first (a skipped celebration, a new game in the middle of a deal).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CueOwner {
+    Rage,
+    Deal,
+    Win,
+}
+
+/// A sound waiting for its moment.
+struct Cue {
+    at: Instant,
+    sound: Sound,
+    owner: CueOwner,
+}
+
+/// What a move changed, to choose its sound: cards gone home, face-down
+/// cards (fewer means one was turned over), the stock, and finished suits.
+#[derive(Clone, Copy, Debug, Default)]
+struct Tally {
+    home: usize,
+    face_down: usize,
+    stock: usize,
+    suits: usize,
+}
+
 struct ActiveCelebration {
     sim: Celebration,
     /// Drawn on a transparent full-screen window instead of inside ours.
@@ -571,6 +598,17 @@ pub struct SolitaireApp {
     force_real: bool,
     /// Optional mid-game trash can, and its per-game state.
     midgame_trash: bool,
+    /// Sound effects on, and their volume (0 to 1).
+    sound: bool,
+    volume: f32,
+    /// Single sounds turned off (Advanced options).
+    sounds_off: Vec<Sound>,
+    audio: Audio,
+    show_advanced: bool,
+    /// Timed sounds for the deal, rage quit or celebration under way.
+    cues: Vec<Cue>,
+    /// An undo is being performed (it gets its own sound).
+    undoing: bool,
     midgame_rolled: bool,
     /// The check and the move count it was for (moves only ever go up, so
     /// the count identifies the position).
@@ -654,6 +692,18 @@ fn developer_menu(ui: &mut egui::Ui) -> Option<MenuCommand> {
         ui.menu_button("Celebrate as", |ui| {
             for style in Style::ALL {
                 pick(ui, MenuCommand::CelebrateAs(style), style.name());
+            }
+        });
+        // Stays open, to try one sound after another.
+        ui.menu_button("Play sound", |ui| {
+            for group in sound::Group::ALL {
+                ui.menu_button(group.name(), |ui| {
+                    for &s in Sound::ALL.iter().filter(|s| s.group() == group) {
+                        if ui.button(s.id()).clicked() {
+                            picked = Some(MenuCommand::PlaySound(s));
+                        }
+                    }
+                });
             }
         });
     });
@@ -1058,6 +1108,13 @@ impl SolitaireApp {
             surprise_pending: demo == "trash",
             force_real: false,
             midgame_trash: saved.midgame_trash,
+            sound: saved.sound,
+            volume: saved.volume,
+            sounds_off: saved.sounds_off.clone(),
+            audio: Audio::default(),
+            show_advanced: demo == "advanced",
+            cues: Vec::new(),
+            undoing: false,
             midgame_rolled: false,
             midgame_job: None,
             notice: store_warning
@@ -1246,6 +1303,9 @@ impl SolitaireApp {
             back_fit: self.back_fit,
             table: self.table,
             midgame_trash: self.midgame_trash,
+            sound: self.sound,
+            volume: self.volume,
+            sounds_off: self.sounds_off.clone(),
             rage_bag: self.rage_bag.clone(),
             rage_last: self.rage_last,
             deal: self.deal_choice,
@@ -1324,6 +1384,107 @@ impl SolitaireApp {
         self.notice = Some((text.into(), Instant::now()));
     }
 
+    /// Plays a sound effect, unless sound effects or this one are off.
+    fn play(&mut self, sound: Sound) {
+        if self.sound && !self.sounds_off.contains(&sound) {
+            self.audio.play(sound, self.volume);
+        }
+    }
+
+    /// Queues sounds for an effect, `(seconds from now, sound)` each.
+    fn cue(&mut self, owner: CueOwner, cues: Vec<(f32, Sound)>) {
+        let now = Instant::now();
+        self.cues
+            .extend(cues.into_iter().map(|(t, sound)| Cue { at: now + Duration::from_secs_f32(t.max(0.0)), sound, owner }));
+    }
+
+    /// Plays the cues that are due, and drops those whose effect has ended.
+    fn fire_cues(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        let (rage, deal, win) = (self.rage.is_some(), self.deal.is_some(), self.celebration.is_some());
+        let mut due = Vec::new();
+        self.cues.retain(|c| {
+            let live = match c.owner {
+                CueOwner::Rage => rage,
+                CueOwner::Deal => deal,
+                CueOwner::Win => win,
+            };
+            if live && c.at <= now {
+                due.push(c.sound);
+            }
+            live && c.at > now
+        });
+        for sound in due {
+            self.play(sound);
+        }
+        if let Some(next) = self.cues.iter().map(|c| c.at).min() {
+            ctx.request_repaint_after(next.saturating_duration_since(now));
+        }
+    }
+
+    /// The counts a move's sound is chosen from, for the game being played.
+    fn tally(&self) -> Tally {
+        match self.playing {
+            GameKind::Klondike => {
+                let b = &self.game.board;
+                Tally {
+                    home: b.foundations.iter().map(Vec::len).sum(),
+                    face_down: b.tableau.iter().flatten().filter(|c| !c.face_up).count(),
+                    stock: b.stock.len(),
+                    suits: b.foundations.iter().filter(|f| f.len() == 13).count(),
+                }
+            }
+            GameKind::Pyramid => Tally { home: self.pyr.board.removed.len(), stock: self.pyr.board.stock.len(), ..Tally::default() },
+            GameKind::FreeCell => {
+                let b = &self.fc.board;
+                Tally {
+                    home: b.foundations.iter().map(Vec::len).sum(),
+                    suits: b.foundations.iter().filter(|f| f.len() == 13).count(),
+                    ..Tally::default()
+                }
+            }
+            GameKind::Spider => {
+                let b = &self.sp.board;
+                Tally {
+                    home: b.done.iter().map(Vec::len).sum(),
+                    face_down: b.cols.iter().flatten().filter(|c| !c.face_up).count(),
+                    stock: b.stock.len(),
+                    suits: b.done.len(),
+                }
+            }
+        }
+    }
+
+    /// The sound for a move (or a drop that didn't take), from what it
+    /// changed. `before` is the tally from just before it.
+    fn move_sound(&mut self, before: Tally, changed: bool, dropped: bool) {
+        if !changed {
+            if dropped {
+                self.play(Sound::CardInvalid);
+            }
+            return;
+        }
+        if self.undoing {
+            self.play(Sound::Undo);
+            return;
+        }
+        let after = self.tally();
+        self.play(if after.suits > before.suits {
+            Sound::SuitDone
+        } else if after.home > before.home {
+            Sound::Foundation
+        } else if after.stock < before.stock {
+            Sound::StockDraw
+        } else if after.stock > before.stock {
+            Sound::StockRecycle
+        } else {
+            Sound::CardPlace
+        });
+        if after.face_down < before.face_down {
+            self.play(Sound::CardFlip);
+        }
+    }
+
     /// "Am I stuck?" opens up after this much play in the current game.
     fn stuck_unlocked(&self) -> bool {
         self.timer.elapsed() >= STUCK_MIN_TIME && self.moves() >= STUCK_MIN_MOVES
@@ -1368,6 +1529,11 @@ impl SolitaireApp {
             match job.try_recv() {
                 Ok(v) => {
                     self.stuck_job = None;
+                    match v {
+                        Verdict::Winnable => self.play(Sound::StuckNo),
+                        Verdict::Unwinnable => self.play(Sound::StuckYes),
+                        Verdict::Unknown => {}
+                    }
                     self.show_notice(match v {
                         Verdict::Winnable => "Not stuck: you can still win this one.",
                         Verdict::Unwinnable => "Sorry, you're stuck: this game can't be won from here.",
@@ -1558,6 +1724,7 @@ impl SolitaireApp {
     fn show_hint(&mut self, action: Action, note: Option<&str>) {
         self.hint = Some(ShownHint { action, since: Instant::now() });
         self.hint_note = note.map(str::to_owned);
+        self.play(Sound::Hint);
     }
 
     fn show_fallback_hint(&mut self, why: &str) {
@@ -1626,6 +1793,7 @@ impl SolitaireApp {
     /// gives starting positions for cards that are not where the layout
     /// says (cards being dragged).
     fn perform(&mut self, overrides: &[(CardKey, Rect)], action: impl FnOnce(&mut Game) -> bool) -> bool {
+        let counts = self.tally();
         let mut before = self.card_rects(&self.layout());
         before.extend(overrides.iter().copied());
         let changed = action(&mut self.game);
@@ -1638,6 +1806,7 @@ impl SolitaireApp {
             }
             self.start_midgame_check();
         }
+        self.move_sound(counts, changed, !overrides.is_empty());
         changed
     }
 
@@ -1698,13 +1867,26 @@ impl SolitaireApp {
             self.start_trash(TrashReason::Surprise);
         }
         self.poll_midgame();
+        let mut sound = None;
         if let Some((can, _)) = &mut self.trash {
+            let was = can.phase();
             can.step();
-            if can.phase() == TrashPhase::Done {
+            let now = can.phase();
+            if now != was {
+                sound = match now {
+                    TrashPhase::Swallow => Some(Sound::TrashIn),
+                    TrashPhase::Shake => Some(Sound::TrashShake),
+                    _ => None,
+                };
+            }
+            if now == TrashPhase::Done {
                 self.trash = None;
-            } else if can.phase() != TrashPhase::Full {
+            } else if now != TrashPhase::Full {
                 ctx.request_repaint();
             }
+        }
+        if let Some(sound) = sound {
+            self.play(sound);
         }
     }
 
@@ -1845,6 +2027,7 @@ impl SolitaireApp {
         let speed = (self.anim_ms / 180.0).max(0.25);
         let seed = self.rng.next_u64();
         self.deal = Some(DealShow::new(style, cards, self.board_area, self.card_w_now(), speed, seed));
+        self.cue(CueOwner::Deal, sound::deal_cues(style));
     }
 
     /// Nothing is moving: no card tweens and no deal animation.
@@ -1857,6 +2040,7 @@ impl SolitaireApp {
         if self.trash.is_some() || self.won() {
             return;
         }
+        self.undoing = true;
         match self.playing {
             GameKind::Klondike => {
                 self.perform(&[], |g| g.undo());
@@ -1871,6 +2055,7 @@ impl SolitaireApp {
                 self.sp_perform(&[], |g| g.undo());
             }
         }
+        self.undoing = false;
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -1882,6 +2067,10 @@ impl SolitaireApp {
                 i.consume_key(egui::Modifiers::NONE, egui::Key::F1),
             )
         });
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::M)) {
+            self.sound = !self.sound;
+            self.show_notice(if self.sound { "Sound on." } else { "Sound off. Press M to turn it back on." });
+        }
         if help_key {
             self.show_help = true;
         }
@@ -2041,6 +2230,9 @@ impl SolitaireApp {
             rx: Some(rx),
             fate: None,
         });
+        let mut cues = vec![(0.0, Sound::RageWindup)];
+        cues.extend(sound::rage_cues(style).into_iter().map(|(t, s)| (RAGE_WINDUP + t, s)));
+        self.cue(CueOwner::Rage, cues);
     }
 
     fn rage_step(&mut self, ctx: &egui::Context) {
@@ -2093,7 +2285,11 @@ impl SolitaireApp {
             return;
         }
         rage.launched = true;
+        let scatter = sound::rage_scatters(rage.style);
         let (bounds, overlay, origin) = self.fly_area(ctx);
+        if scatter {
+            self.play(Sound::CardsScatter);
+        }
         let table = self.table_cards();
         let card_w = self.card_w_now();
         let card_size = vec2(card_w, card_w * ASPECT);
@@ -2410,6 +2606,7 @@ impl SolitaireApp {
             },
         );
         self.celebration = Some(ActiveCelebration { sim, overlay, origin, overlay_painted: false });
+        self.cue(CueOwner::Win, sound::win_cues(style));
     }
 
     fn preview_celebration(&mut self, ctx: &egui::Context, style: Option<Style>) {
@@ -2589,7 +2786,10 @@ impl SolitaireApp {
                 if ui.button("Appearance").clicked() {
                     self.show_appearance = !self.show_appearance;
                 }
-                ui.menu_button("Options", |ui| {
+                // Stays open while you adjust things: only a click outside closes it.
+                let stay_open = egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                egui::containers::menu::MenuButton::new("Options").config(stay_open).ui(ui, |ui| {
                     if self.settings_ui(ui) {
                         ui.close();
                     }
@@ -2658,6 +2858,7 @@ impl SolitaireApp {
             return;
         }
         self.drag = Some(Drag { from: hit.pile, count, grab: p - hit.rect.min });
+        self.play(Sound::CardPickup);
     }
 
     /// Lands the dragged run on the legal pile it overlaps most, or sends it
@@ -2971,12 +3172,74 @@ impl SolitaireApp {
         }
         ui.checkbox(&mut self.midgame_trash, "Mid-game trash can")
             .on_hover_text("Easy, Medium and Hard: when your moves make the game unwinnable, now and then the cards get thrown in the trash. You can always shake them back out.");
+        ui.separator();
+        ui.checkbox(&mut self.sound, "Sound effects  (M)");
+        ui.add_enabled_ui(self.sound, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Volume");
+                let slider = ui.add(
+                    egui::Slider::new(&mut self.volume, 0.0..=1.0)
+                        .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                        .custom_parser(|t| t.trim().trim_end_matches('%').parse::<f64>().ok().map(|v| v / 100.0)),
+                );
+                // A sample at the new level, once the slider is let go.
+                if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                    self.play(Sound::CardPlace);
+                }
+            });
+        });
+        if ui.button("Advanced…").on_hover_text("Hear each sound, and turn off the ones you don't like").clicked() {
+            self.show_advanced = true;
+            return true;
+        }
         if self.dev && ui.button("Preview win celebration (dev)").clicked() {
             let ctx = ui.ctx().clone();
             self.preview_celebration(&ctx, None);
             return true;
         }
         false
+    }
+
+    /// Advanced options: every sound, to hear and to turn off one by one.
+    fn advanced_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Sounds");
+        ui.label("Press Play to hear a sound. Untick one you don't like and it never plays.");
+        if !self.sound {
+            ui.weak("Sound effects are off (Options, or press M). You can still listen here.");
+        }
+        ui.horizontal(|ui| {
+            if ui.add_enabled(!self.sounds_off.is_empty(), egui::Button::new("Turn them all back on")).clicked() {
+                self.sounds_off.clear();
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            for group in sound::Group::ALL {
+                let sounds = Sound::ALL.iter().copied().filter(|s| s.group() == group);
+                let off = sounds.clone().filter(|s| self.sounds_off.contains(s)).count();
+                let title = if off == 0 { group.name().to_string() } else { format!("{} ({off} off)", group.name()) };
+                egui::CollapsingHeader::new(title).id_salt(group.name()).show(ui, |ui| {
+                    for s in sounds {
+                        ui.horizontal(|ui| {
+                            // Plays even when sounds are off, to decide.
+                            if ui.small_button("Play").clicked() {
+                                self.audio.play(s, self.volume.max(0.05));
+                            }
+                            let mut on = !self.sounds_off.contains(&s);
+                            if ui.checkbox(&mut on, s.label()).changed() {
+                                if on {
+                                    self.sounds_off.retain(|&x| x != s);
+                                } else {
+                                    self.sounds_off.push(s);
+                                    // Saved in the list's order, not the order turned off.
+                                    self.sounds_off.sort_by_key(|x| Sound::ALL.iter().position(|y| y == x));
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     /// Draw mode and difficulty apply to the next game, or straight away if
@@ -3060,6 +3323,12 @@ impl SolitaireApp {
             MenuCommand::RageAs(style) => {
                 if self.dev {
                     self.rage_quit_as(style);
+                }
+            }
+            MenuCommand::PlaySound(sound) => {
+                // Plays even with sound effects off, for trying sounds out.
+                if self.dev {
+                    self.audio.play(sound, self.volume);
                 }
             }
             MenuCommand::DealAs(style) => {
@@ -3577,6 +3846,7 @@ impl eframe::App for SolitaireApp {
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Transparent(false));
         }
         self.handle_shortcuts(ctx);
+        self.fire_cues(ctx);
         if self.demo_abandon && self.board_area.is_positive() && self.settled() {
             self.demo_abandon = false;
             for _ in 0..12 {
@@ -3775,6 +4045,12 @@ impl eframe::App for SolitaireApp {
                 self.settings_ui(ui);
             });
         self.show_settings = open;
+        let mut open = self.show_advanced;
+        egui::Window::new("Advanced options")
+            .open(&mut open)
+            .default_size([380.0, 560.0])
+            .show(&ctx, |ui| self.advanced_ui(ui));
+        self.show_advanced = open;
         let mut open = self.show_appearance;
         egui::Window::new("Appearance")
             .open(&mut open)

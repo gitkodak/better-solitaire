@@ -281,6 +281,7 @@ game was already lost (or never winnable at all).
 
 - **H**: hint
 - **F1**: this help
+- **M**: sound effects on or off
 - **Cmd+Z** (Ctrl+Z on Windows and Linux): undo
 - **Cmd+N** (Ctrl+N): new game
 - **Cmd+,** (Mac): settings
@@ -318,6 +319,10 @@ Records, and Help.
 - **Let celebrations fly outside the window**: when you win, cards can fly
   across your whole screen. Clicks pass straight through them. Click the table
   to skip the celebration.
+- **Sound effects** and **Volume**: turn the sounds off, or press **M**
+  any time. Moving the volume slider plays a sample at the new level.
+- **Advanced…**: every sound in the game, grouped. Press **Play** to hear
+  one, and untick any you don't like: just that sound stops playing.
 
 ## Appearance
 

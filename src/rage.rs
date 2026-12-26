@@ -1323,11 +1323,11 @@ pub fn paint_footprint(painter: &egui::Painter, card_w: f32, spot: Pos2, t: f32)
 /// Charge across (DOG_RUN), come back and sniff, lift a leg, then trot off.
 pub const DOG_RUN: f32 = 1.1;
 const DOG_BACK: f32 = 1.6;
-const DOG_ARRIVE: f32 = 2.5;
+pub const DOG_ARRIVE: f32 = 2.5;
 const DOG_LIFT: f32 = 2.9;
-const DOG_PEE: f32 = 3.1;
+pub const DOG_PEE: f32 = 3.1;
 const DOG_DRY: f32 = 4.3;
-const DOG_TROT: f32 = 4.6;
+pub const DOG_TROT: f32 = 4.6;
 pub const DOG_DONE: f32 = 5.7;
 
 const DOG_FUR: Color32 = Color32::from_rgb(186, 128, 72);

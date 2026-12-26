@@ -1,0 +1,4 @@
+# Originals: the game builds in the .ogg made from them
+# (scripts/encode-sounds.sh).
+*.wav
+*.flac

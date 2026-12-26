@@ -22,6 +22,16 @@ compiled into the app); plans live in ROADMAP.md.
   desktop entry, hicolor icons and `install.sh` (installs to `~/.local`,
   or `PREFIX=...`; `--uninstall` removes it).
 
+## Sound effects
+
+The sounds are built into the program from the `.ogg` files in
+`assets/sounds`; `assets/sounds/README.md` lists what each one is for and
+where it came from. To replace one, drop a `.wav` or `.flac` with the same
+name into that folder and run `scripts/encode-sounds.sh` (needs ffmpeg). It
+trims the silence, makes it mono and writes the `.ogg`. Git ignores the
+originals. The Developer menu's **Play sound** plays any of them, even with
+sound effects off. Phones and tablets are silent for now.
+
 ## Windows, Linux and CI
 
 `.github/workflows/build.yml` runs the tests and clippy on Linux, Windows
@@ -31,7 +41,9 @@ Windows builds (downloadable from the run's page as artifacts):
 - **Linux**: built on Ubuntu 22.04 so it runs on that glibc or newer;
   `scripts/package-linux.sh` makes the tarball. No GTK: file dialogs go
   through the desktop portal, and the graphics and windowing libraries are
-  loaded at run time.
+  loaded at run time. Sound needs ALSA: `libasound2-dev` to build (CI
+  installs it), and `libasound2`, which every desktop distribution has, to
+  run.
 - **Windows**: a zip with `Better Solitaire.exe` (no console window, see
   `windows_subsystem` in `main.rs`). The .exe's icon comes from the app
   itself: build, `better_solitaire.exe --write-ico <file>`, then build
@@ -189,7 +201,8 @@ player's settings.
   last-game note)
 - `stuck`: "Am I stuck?" already unlocked
 - `trash`: the first deal is binned as a surprise (trash can)
-- `help`, `about`, `settings`, `appearance`, `records`: opens that window
+- `help`, `about`, `settings`, `appearance`, `records`, `advanced`: opens
+  that window (`advanced` is Advanced options)
 
 `BETTER_SOLITAIRE_DEAL=<number>` starts the first game on that deal number
 (in whichever game the settings choose), shown as Classic.

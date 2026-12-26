@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind
 
 use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
+use crate::sound::Sound;
 use crate::cards::Card;
 use crate::pyramid::{self, Act, Spot};
 use crate::job::Job;
@@ -163,6 +164,7 @@ impl SolitaireApp {
     /// gives starting positions for cards that are not where the layout
     /// says (a dragged card).
     pub(super) fn pyr_perform(&mut self, overrides: &[(CardKey, Rect)], act: impl FnOnce(&mut pyramid::Game) -> bool) -> bool {
+        let counts = self.tally();
         let mut before = self.pyr_card_rects(&self.pyr_layout());
         before.extend(overrides.iter().copied());
         let changed = act(&mut self.pyr);
@@ -178,6 +180,7 @@ impl SolitaireApp {
             }
             self.start_midgame_check();
         }
+        self.move_sound(counts, changed, !overrides.is_empty());
         changed
     }
 
@@ -217,6 +220,7 @@ impl SolitaireApp {
     pub(super) fn pyr_begin_drag(&mut self, layout: &PyLayout, p: Pos2) {
         if let Some((place, Some(spot))) = layout.hit(&self.pyr.board, p) {
             self.pyr_drag = Some((spot, p - layout.slot(place).min));
+            self.play(Sound::CardPickup);
             self.pyr_sel = None;
         }
     }
@@ -240,6 +244,7 @@ impl SolitaireApp {
         } else {
             // Glide back home.
             self.tweens.start(key(card), held, self.anim_duration(), Duration::ZERO);
+            self.play(Sound::CardInvalid);
         }
     }
 

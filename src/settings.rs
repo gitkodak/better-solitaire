@@ -12,6 +12,7 @@ use crate::difficulty::Difficulty;
 use crate::game::DrawMode;
 use crate::kind::GameKind;
 use crate::rage::Style as RageStyle;
+use crate::sound::Sound;
 use crate::spider::Suits;
 use crate::store;
 
@@ -87,6 +88,11 @@ pub struct Settings {
     pub celebrate_outside: bool,
     /// Optional mid-game trash can (off by default).
     pub midgame_trash: bool,
+    /// Sound effects on, and how loud (0 to 1).
+    pub sound: bool,
+    pub volume: f32,
+    /// Single sounds turned off in Advanced options.
+    pub sounds_off: Vec<Sound>,
     /// Rage quit shuffle bag (rest of this round) and the last style used.
     pub rage_bag: Vec<RageStyle>,
     pub rage_last: Option<RageStyle>,
@@ -120,6 +126,9 @@ impl Default for Settings {
             anim_ms: 180.0,
             celebrate_outside: true,
             midgame_trash: false,
+            sound: true,
+            volume: 0.7,
+            sounds_off: Vec::new(),
             rage_bag: Vec::new(),
             rage_last: None,
             deal: None,
@@ -197,6 +206,8 @@ impl Settings {
              animation_ms = {}\n\
              celebrate_outside = {}\n\
              midgame_trash_can = {}\n\
+             sound_effects = {}\n\
+             volume = {}\n\
              deck = {}\n\
              back = {back}\n\
              back_fit = {}\n\
@@ -209,6 +220,8 @@ impl Settings {
             self.anim_ms,
             self.celebrate_outside,
             self.midgame_trash,
+            self.sound,
+            self.volume,
             name_of(&DECKS, self.deck),
             name_of(&FITS, self.back_fit),
             name_of(&MODES, self.picture_mode),
@@ -219,6 +232,8 @@ impl Settings {
             out.push_str(&format!("rage_last = {}\n", last.id()));
         }
         out.push_str(&format!("spider_suits = {}\n", self.spider_suits.id()));
+        let off: Vec<&str> = self.sounds_off.iter().map(|s| s.id()).collect();
+        out.push_str(&format!("sounds_off = {}\n", off.join(",")));
         out.push_str(&format!("deal = {}\n", self.deal.map_or("surprise", |d| d.id())));
         let bag: Vec<&str> = self.deal_bag.iter().map(|s| s.id()).collect();
         out.push_str(&format!("deal_bag = {}\n", bag.join(",")));
@@ -270,10 +285,24 @@ impl Settings {
                         s.midgame_trash = v;
                     }
                 }
+                "sound_effects" => {
+                    if let Ok(v) = value.parse() {
+                        s.sound = v;
+                    }
+                }
+                "volume" => {
+                    if let Ok(v) = value.parse::<f32>()
+                        && v.is_finite() {
+                        s.volume = v.clamp(0.0, 1.0);
+                    }
+                }
                 "rage_bag" => {
                     s.rage_bag = value.split(',').filter_map(|v| RageStyle::from_id(v.trim())).collect();
                 }
                 "rage_last" => s.rage_last = RageStyle::from_id(value),
+                "sounds_off" => {
+                    s.sounds_off = value.split(',').filter_map(|v| Sound::from_id(v.trim())).collect();
+                }
                 "deal" => {
                     if value == "surprise" {
                         s.deal = None;
@@ -416,6 +445,9 @@ mod tests {
             anim_ms: 0.0,
             celebrate_outside: false,
             midgame_trash: true,
+            sound: false,
+            volume: 0.25,
+            sounds_off: vec![Sound::WinDisco, Sound::RageCatPoop],
             rage_bag: vec![RageStyle::Cat, RageStyle::Punch],
             rage_last: Some(RageStyle::Wind),
             deal: Some(DealStyle::Ufo),

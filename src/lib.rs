@@ -27,6 +27,7 @@ mod scoring;
 mod trash;
 mod settings;
 mod solver;
+mod sound;
 mod spider;
 mod store;
 

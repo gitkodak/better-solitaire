@@ -8,6 +8,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, StrokeKind
 
 use super::{ASPECT, Face, HINT_GOLD, HINT_SHOW, SolitaireApp};
 use crate::anim::{CardKey, key};
+use crate::sound::Sound;
 use crate::cards::Card;
 use crate::job::Job;
 use crate::solver::Verdict;
@@ -178,6 +179,7 @@ impl SolitaireApp {
     }
 
     pub(super) fn sp_perform(&mut self, overrides: &[(CardKey, Rect)], act: impl FnOnce(&mut spider::Game) -> bool) -> bool {
+        let counts = self.tally();
         let mut before = self.sp_card_rects(&self.sp_layout());
         before.extend(overrides.iter().copied());
         let changed = act(&mut self.sp);
@@ -192,6 +194,7 @@ impl SolitaireApp {
             }
             self.start_midgame_check();
         }
+        self.move_sound(counts, changed, !overrides.is_empty());
         changed
     }
 
@@ -217,6 +220,7 @@ impl SolitaireApp {
         let Place::Col(i) = hit.place else { return };
         if hit.card.face_up && hit.idx >= self.sp.board.run_start(i) {
             self.sp_drag = Some((i, hit.idx, p - hit.rect.min));
+            self.play(Sound::CardPickup);
         }
     }
 
