@@ -7,8 +7,8 @@ DEVELOPING.md; the wider plans are in ROADMAP.md.
 
 ## Where things stand (2026-12-26)
 
-The phone work is on the `mobile-fixes` branch, not yet merged into
-`main`. Its commits, oldest first:
+The first round of phone work (on the `mobile-fixes` branch, merged into
+`main` and released as v0.4.0 on 2026-12-26), oldest first:
 
 - sound effects on phones and tablets (rodio's cpal plays through AAudio
   on Android, CoreAudio on iOS);
@@ -118,9 +118,9 @@ make the differences explicit. In order:
    haptics; landscape phones.
 
 Steps 1 and 2 first (they make the rest cheaper to check), then 3 and 4
-panel by panel, with step 5 growing alongside. Merge `mobile-fixes` into
-`main` in pieces as they work, and tag a release once the phone build is
-good enough to hand out.
+panel by panel, with step 5 growing alongside. Work on a branch, merge
+into `main` in pieces as they work, and tag releases as they are good
+enough to hand out.
 
 ## Testing on an Android phone
 

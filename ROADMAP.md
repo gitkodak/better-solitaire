@@ -163,7 +163,7 @@
   Flatpak, ARM builds for both
 - **Phones and tablets**: the scaffolding is done (see Done), and the
   Android app runs on a real phone with sound, touch-sized controls and
-  the safe areas (on the `mobile-fixes` branch). The status, the known
+  the safe areas (v0.4.0). The status, the known
   problems and the plan for handling the differences between platforms
   are in PLATFORMS.md. Beyond that plan: release signing for Apple (a
   developer team) and store listings
