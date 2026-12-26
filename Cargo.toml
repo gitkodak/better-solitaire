@@ -18,6 +18,9 @@ eframe = { version = "0.38.0", default-features = false, features = ["default_fo
 epaint_default_fonts = "0.38.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 resvg = "0.51.0"
+# Sound effects (Ogg Vorbis, built in). cpal underneath plays through
+# CoreAudio, WASAPI, ALSA and, on Android, AAudio.
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "vorbis"] }
 
 # The desktop: the file dialog for choosing pictures (phones and tablets
 # will need their photo pickers, see src/platform.rs), the rest of
@@ -26,8 +29,6 @@ resvg = "0.51.0"
 rfd = "0.18.0"
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
 winit = "0.30.13"
-# Sound effects (Ogg Vorbis, built in). Phones are silent for now.
-rodio = { version = "0.23.0", default-features = false, features = ["playback", "vorbis"] }
 
 # Android starts the game from a NativeActivity (mobile/android).
 [target.'cfg(target_os = "android")'.dependencies]

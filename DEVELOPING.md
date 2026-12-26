@@ -30,7 +30,7 @@ where it came from. To replace one, drop a `.wav` or `.flac` with the same
 name into that folder and run `scripts/encode-sounds.sh` (needs ffmpeg). It
 trims the silence, makes it mono and writes the `.ogg`. Git ignores the
 originals. The Developer menu's **Play sound** plays any of them, even with
-sound effects off. Phones and tablets are silent for now.
+sound effects off.
 
 ## Windows, Linux and CI
 

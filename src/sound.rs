@@ -1,8 +1,6 @@
 //! Sound effects: the built-in sounds and the player for them. The sounds
 //! are the .ogg files in assets/sounds (see the README there for what each
 //! is for, and scripts/encode-sounds.sh for making them).
-//!
-//! Phones and tablets are silent for now: `Audio` there plays nothing.
 
 use crate::celebrate::Style as CelebrateStyle;
 use crate::deal::Style as DealStyle;
@@ -35,7 +33,6 @@ macro_rules! sounds {
                 }
             }
 
-            #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
             fn bytes(self) -> &'static [u8] {
                 match self {
                     $(Sound::$variant => include_bytes!(concat!("../assets/sounds/", $id, ".ogg")),)*
@@ -276,23 +273,19 @@ pub fn win_cues(style: CelebrateStyle) -> Vec<(f32, Sound)> {
 }
 
 /// Plays sounds on the default output device, opened the first time a
-/// sound plays. With no device (or on a phone) sounds are simply skipped.
+/// sound plays. With no device, sounds are simply skipped.
 #[derive(Default)]
 pub struct Audio {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     device: Option<rodio::MixerDeviceSink>,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     tried: bool,
     /// Each sound decoded the first time it plays. Decoded sounds added
     /// straight to rodio's mixer come out silent (rodio 0.23), and this
     /// also saves decoding a sound again each time it repeats.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     decoded: std::collections::HashMap<Sound, rodio::buffer::SamplesBuffer>,
 }
 
 impl Audio {
     /// Plays `sound` at `volume` (0 to 1), over whatever else is playing.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn play(&mut self, sound: Sound, volume: f32) {
         use rodio::Source;
         if volume <= 0.0 {
@@ -316,13 +309,9 @@ impl Audio {
         };
         device.mixer().add(samples.amplify(volume.min(1.0)));
     }
-
-    #[cfg(any(target_os = "android", target_os = "ios"))]
-    pub fn play(&mut self, _sound: Sound, _volume: f32) {}
 }
 
 /// The whole of a sound, decoded.
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn decode(sound: Sound) -> Option<rodio::buffer::SamplesBuffer> {
     use rodio::Source;
     let decoder = rodio::Decoder::new_vorbis(std::io::Cursor::new(sound.bytes())).ok()?;
@@ -347,8 +336,7 @@ mod tests {
         for &s in Sound::ALL {
             let bytes = s.bytes();
             assert!(bytes.starts_with(b"OggS"), "{} is not an Ogg file", s.id());
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            assert!(rodio::Decoder::new_vorbis(std::io::Cursor::new(bytes)).is_ok(), "{} won't decode", s.id());
+                    assert!(rodio::Decoder::new_vorbis(std::io::Cursor::new(bytes)).is_ok(), "{} won't decode", s.id());
         }
     }
 
