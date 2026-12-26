@@ -3967,6 +3967,9 @@ impl eframe::App for SolitaireApp {
                 })
             });
             let keep = found.or_else(|| self.insets.as_ref().and_then(|i| i.2));
+            if self.insets.as_ref().is_none_or(|i| i.2 != keep) {
+                eprintln!("safe area: {keep:?}");
+            }
             self.insets = Some((Instant::now(), size, keep));
         }
         if let Some((_, _, Some(insets))) = &self.insets {

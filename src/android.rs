@@ -36,11 +36,22 @@ pub fn system_insets() -> Option<[i32; 4]> {
         // SAFETY: a global reference android-activity keeps alive (and
         // owns: it is borrowed here, not wrapped to be deleted).
         let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
-        let window = env.call_method(&*activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
-        let decor = env.call_method(&window, jni_str!("getDecorView"), jni_sig!("()Landroid/view/View;"), &[])?.l()?;
-        let insets = env
-            .call_method(&decor, jni_str!("getRootWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?
-            .l()?;
+        // Android 11 and later: the window manager's view of the window,
+        // which any thread may ask for. Before that, the window's root
+        // view (null until it is attached).
+        let insets = if sdk >= 30 {
+            let wm = env
+                .call_method(&*activity, jni_str!("getWindowManager"), jni_sig!("()Landroid/view/WindowManager;"), &[])?
+                .l()?;
+            let metrics = env
+                .call_method(&wm, jni_str!("getCurrentWindowMetrics"), jni_sig!("()Landroid/view/WindowMetrics;"), &[])?
+                .l()?;
+            env.call_method(&metrics, jni_str!("getWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?.l()?
+        } else {
+            let window = env.call_method(&*activity, jni_str!("getWindow"), jni_sig!("()Landroid/view/Window;"), &[])?.l()?;
+            let decor = env.call_method(&window, jni_str!("getDecorView"), jni_sig!("()Landroid/view/View;"), &[])?.l()?;
+            env.call_method(&decor, jni_str!("getRootWindowInsets"), jni_sig!("()Landroid/view/WindowInsets;"), &[])?.l()?
+        };
         if insets.is_null() {
             return Ok(None);
         }

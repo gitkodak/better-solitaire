@@ -96,10 +96,23 @@ pub fn write_atomic(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
 pub fn with_lock<R>(dir: &Path, f: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
     fs::create_dir_all(dir)?;
     let lock = OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(".lock"))?;
-    lock.lock()?;
+    let locked = locked_unless_unsupported(lock.lock())?;
     let out = f();
-    let _ = lock.unlock();
+    if locked {
+        let _ = lock.unlock();
+    }
     out
+}
+
+/// Whether the lock was taken. Some platforms (Android) have no file
+/// locks; only one copy of the app runs there anyway, so carry on
+/// without one rather than never saving.
+fn locked_unless_unsupported(result: io::Result<()>) -> io::Result<bool> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::Unsupported => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(test)]
@@ -111,6 +124,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn saving_goes_ahead_where_files_cannot_be_locked() {
+        let unsupported = io::Error::new(io::ErrorKind::Unsupported, "lock() not supported");
+        assert!(!locked_unless_unsupported(Err(unsupported)).unwrap());
+        assert!(locked_unless_unsupported(Ok(())).unwrap());
+        let denied = io::Error::new(io::ErrorKind::PermissionDenied, "no");
+        assert!(locked_unless_unsupported(Err(denied)).is_err(), "other failures still stop the save");
     }
 
     fn leftovers(dir: &Path) -> Vec<String> {
