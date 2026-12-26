@@ -1,6 +1,6 @@
 [package]
 name = "better_solitaire"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 # The game is a library; the desktop program and the mobile wrappers start
