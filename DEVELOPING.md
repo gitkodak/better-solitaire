@@ -112,13 +112,17 @@ What differs on phones and tablets is in `src/platform.rs`:
 - fonts: `render::font_database` adds egui's built-in Ubuntu Light and
   points the generic serif and sans families at fonts that exist, so card
   ranks draw even where fontdb finds no system fonts (Android);
-- the screen: touch-sized controls and text (`touch_style`), cards as big
-  as fit, a short toolbar with the rest under **Menu**
-  (`mobile_menu_ui`), and windows kept on screen (`fit_screen`). Android
-  draws edge to edge, so `src/android.rs` asks it over JNI which edges
-  the system bars and camera cutout cover and the app hands that to egui
-  as the safe area (`raw_input_hook`); egui-winit does this itself on
-  iOS.
+- the screen: touch-sized controls and text and always-drawn scroll bars
+  (`touch_style`), cards as big as fit with narrower column gaps
+  (`platform::GAP_SCALE`), a short toolbar with the rest under **Menu**
+  (`mobile_menu_ui`), and every window shown as a full-screen page
+  (`fit_screen`). Rows of framed choices use `wrapped_rows`, since
+  egui's `horizontal_wrapped` can't wrap groups it can't measure ahead.
+  Android draws edge to edge, so `src/android.rs` asks it over JNI which
+  edges the system bars, gesture strips and camera cutout cover; the app
+  hands that to egui as the safe area (`raw_input_hook`) and lays its
+  panels out inside it (egui's root Ui covers the whole screen).
+  egui-winit works out the safe area itself on iOS.
 
 CI builds the release APK and the iOS simulator app, and lints both.
 
@@ -132,7 +136,10 @@ the certificate pinned in `build.yml` (SHA-256 `335c6226...51e94705`).
 To sign a local build, set `ANDROID_KEYSTORE` to the keystore's path and
 `ANDROID_KEYSTORE_PASSWORD`; without them Gradle uses the debug key. The
 keystore itself is not in the repository: if it is lost, every phone has
-to uninstall (losing its records) before it can take a newer version. To lint locally:
+to uninstall before it can take a newer version (Android's backup may
+bring its settings and records back).
+
+To lint the phone builds locally:
 `cargo clippy --release --all-targets --target aarch64-apple-ios -- -D
 warnings` and `cargo clippy --release -p better_solitaire_android --target
 aarch64-linux-android -- -D warnings` (`rustup target add` both first).

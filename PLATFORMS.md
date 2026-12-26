@@ -28,23 +28,31 @@ The phone work is on the `mobile-fixes` branch, not yet merged into
   face-up cards fanned further apart there (`platform::FAN_STRETCH`);
 - a clean restart: Android sometimes starts the activity again in the same
   process, which winit can't do (one event loop per process), so the
-  process now exits when the game's loop ends.
+  process now exits when the game's loop ends;
+- every window shown as a full-screen page, with bigger touch text and
+  always-drawn scroll bars; narrower column gaps so cards are wider; the
+  safe area also clear of the gesture strips along the top and bottom
+  edges (taps near the top were pulling down the notification shade);
+- the Appearance choices wrap at the screen's width (`wrapped_rows`, with
+  a headless test at phone width).
 
 Checked on a Pixel 9 Pro XL (Android 17, 1008x2244 pixels at 2.25, so 448
 x 997 points): the app starts, deals and plays sound; the toolbar fits
-and sits below the camera; the status bar sits above the gesture bar;
-settings, records and the game in progress save; a new build installs
-over the last without uninstalling.
+and sits clear of the camera and the top gesture strip; the status bar
+sits above the bottom one; settings, records and the game in progress
+save; a new build installs over the last without uninstalling; the Menu
+and Appearance pages fill the screen and wrap (all five decks show);
+Jumbo reads well on the board.
 
 iOS has never run: there is no simulator runtime on the Mac yet (Xcode >
 Settings > Components). CI builds the simulator app.
 
 ### Known problems
 
-- **Appearance is laid out for a desktop window.** On the phone the card
-  decks are cut off (three of the four showed) rather than wrapping. The
-  other windows (Settings, Sounds, Records, Help, About) are the same
-  kind of floating desktop window, squeezed onto the screen.
+- **Pages are desktop windows stretched to the screen.** They fill it and
+  scroll, but only Menu and Appearance have been checked on the phone;
+  Settings, Sounds, Records, Help and About may still have rows that
+  don't fit. Closing a page is the small X in its title bar.
 - **Hover**: thirteen tooltips, and "Am I stuck?" explains when it opens
   only on hover. Phones have no hover. (On touch the Menu shows the "Am I
   stuck?" note as text; the rest are still hover-only.)
@@ -61,8 +69,11 @@ Settings > Components). CI builds the simulator app.
   exits and a fresh one starts, so it recovers, but it is worth watching.
 - **Releases**: the v0.3.1 APK on GitHub (and earlier ones) was signed
   with a throwaway key. Anyone who installed it has to uninstall once
-  (losing that phone's records) before a newer, properly signed version
-  will install. From the next release on, updates install over each other.
+  before a newer, properly signed version will install. Android's own
+  backup (`allowBackup` in the manifest) usually brings the settings and
+  records back on the reinstall: on the Pixel, a fresh install restored
+  the earlier choice of deck. From the next release on, updates install
+  over each other.
 
 ## The plan
 
