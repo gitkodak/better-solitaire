@@ -3,7 +3,7 @@
 # in the main crate; this only hands over.
 [package]
 name = "better_solitaire_android"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 publish = false
 
