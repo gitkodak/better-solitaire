@@ -278,32 +278,38 @@ fn emblem(rank: u8) -> &'static str {
     }
 }
 
+/// Each half of a court card stays above the centre line. The letter sits
+/// high enough for a J or Q whose tail drops below the baseline (as in
+/// DejaVu Serif, a common Linux serif), and the clip catches any font whose
+/// tail drops further: the two halves used to cross into each other.
+const HALF_CLIP: &str = r#"<clipPath id="half"><rect x="0" y="0" width="250" height="175"/></clipPath>"#;
+
 fn court(d: Deck, rank: u8, s: Suit) -> String {
     let ink = d.ink(s);
     if d == Deck::HighContrast {
         // Solid emblem and a heavy letter on plain white: nothing competes
         // with the ink.
         let half = format!(
-            r#"<g transform="translate(85 64) scale(0.8)" fill="{ink}">{emblem}</g><text x="125" y="168" font-family="{SANS}" font-size="66" font-weight="bold" text-anchor="middle" fill="{ink}" stroke="{ink}" stroke-width="2" stroke-linejoin="round">{label}</text>{left}{right}"#,
+            r#"<g transform="translate(85 64) scale(0.8)" fill="{ink}">{emblem}</g><text x="125" y="158" font-family="{SANS}" font-size="60" font-weight="bold" text-anchor="middle" fill="{ink}" stroke="{ink}" stroke-width="2" stroke-linejoin="round">{label}</text>{left}{right}"#,
             emblem = emblem(rank),
             label = rank_label(rank),
             left = pip(d, s, 80.0, 146.0, 26.0, false),
             right = pip(d, s, 170.0, 146.0, 26.0, false),
         );
         return format!(
-            r#"<rect x="58" y="44" width="134" height="262" rx="8" fill="none" stroke="{ink}" stroke-width="5"/>{half}<g transform="rotate(180 125 175)">{half}</g><line x1="62" y1="175" x2="188" y2="175" stroke="{ink}" stroke-width="3"/>"#
+            r#"<rect x="58" y="44" width="134" height="262" rx="8" fill="none" stroke="{ink}" stroke-width="5"/>{HALF_CLIP}<g clip-path="url(#half)">{half}</g><g transform="rotate(180 125 175)"><g clip-path="url(#half)">{half}</g></g><line x1="62" y1="175" x2="188" y2="175" stroke="{ink}" stroke-width="3"/>"#
         );
     }
     let tint = if s.is_red() { "#fdecea" } else { "#e9eef6" };
     let half = format!(
-        r#"<g transform="translate(85 62) scale(0.8)" fill="{GOLD}" stroke="{ink}" stroke-width="2.5" stroke-linejoin="round">{emblem}</g><text x="125" y="166" font-family="{FONT}" font-size="64" font-weight="bold" text-anchor="middle" fill="{ink}">{label}</text>{left}{right}"#,
+        r#"<g transform="translate(85 62) scale(0.8)" fill="{GOLD}" stroke="{ink}" stroke-width="2.5" stroke-linejoin="round">{emblem}</g><text x="125" y="157" font-family="{FONT}" font-size="58" font-weight="bold" text-anchor="middle" fill="{ink}">{label}</text>{left}{right}"#,
         emblem = emblem(rank),
         label = rank_label(rank),
         left = pip(d, s, 84.0, 146.0, 22.0, false),
         right = pip(d, s, 166.0, 146.0, 22.0, false),
     );
     format!(
-        r#"<rect x="58" y="44" width="134" height="262" rx="8" fill="{tint}" stroke="{ink}" stroke-width="3"/><rect x="64" y="50" width="122" height="250" rx="5" fill="none" stroke="{GOLD}" stroke-width="2"/>{half}<g transform="rotate(180 125 175)">{half}</g><line x1="64" y1="175" x2="186" y2="175" stroke="{GOLD}" stroke-width="2"/>"#
+        r#"<rect x="58" y="44" width="134" height="262" rx="8" fill="{tint}" stroke="{ink}" stroke-width="3"/><rect x="64" y="50" width="122" height="250" rx="5" fill="none" stroke="{GOLD}" stroke-width="2"/>{HALF_CLIP}<g clip-path="url(#half)">{half}</g><g transform="rotate(180 125 175)"><g clip-path="url(#half)">{half}</g></g><line x1="64" y1="175" x2="186" y2="175" stroke="{GOLD}" stroke-width="2"/>"#
     )
 }
 

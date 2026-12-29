@@ -4226,10 +4226,18 @@ impl eframe::App for SolitaireApp {
         // them (all of it on the desktop).
         let safe = ui.ctx().content_rect();
         ui.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
-            egui::Panel::top("toolbar")
+            // On a phone or tablet the buttons go along the bottom, in
+            // reach of a thumb, and the score and time along the top (still
+            // below the camera: the safe area keeps both clear of it).
+            let (toolbar, status) = if platform::MOBILE {
+                (egui::Panel::bottom("toolbar"), egui::Panel::top("status"))
+            } else {
+                (egui::Panel::top("toolbar"), egui::Panel::bottom("status"))
+            };
+            toolbar
                 .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(6.0))
                 .show(ui, |ui| self.toolbar(ui));
-            egui::Panel::bottom("status")
+            status
                 .frame(egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(10, 4)))
                 .show(ui, |ui| self.status_bar(ui));
             egui::CentralPanel::default()
