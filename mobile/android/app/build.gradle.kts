@@ -11,8 +11,8 @@ android {
         // Android 8.0: what wgpu's Vulkan backend and NativeActivity need.
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.4.2"
+        versionCode = 8
+        versionName = "0.4.3"
     }
 
     // Release builds are signed with the project's own key when it is
