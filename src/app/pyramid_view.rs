@@ -15,14 +15,15 @@ use crate::pyramid::{self, Act, Spot};
 use crate::job::Job;
 use crate::solver::Verdict;
 
-/// The card width actually used: the chosen size, shrunk so seven cards
-/// fit across and the pyramid (four card heights) fits down.
 /// The gap between cards, as a fraction of the card width.
 const GAP: f32 = 0.12 * platform::GAP_SCALE;
 
+/// The card width actually used: the chosen size, shrunk so seven cards
+/// fit across and the pyramid (four card heights) plus the row of piles
+/// under it fits down.
 pub(super) fn fit_width(chosen: f32, area: Rect) -> f32 {
     let by_w = area.width() / (7.0 + 8.0 * GAP);
-    let by_h = area.height() / (4.0 * ASPECT + 3.0 * GAP);
+    let by_h = area.height() / (5.0 * ASPECT + 3.0 * GAP);
     let widest = by_w.min(by_h);
     if widest.is_finite() && widest > 0.0 { chosen.min(widest).max(1.0) } else { chosen }
 }
@@ -67,12 +68,19 @@ impl PyLayout {
         self.left + col * (self.w + self.gap)
     }
 
-    /// Where a pile or pyramid card sits.
+    /// The row of piles, a gap under the pyramid's bottom row.
+    fn piles_y(&self) -> f32 {
+        self.top + 4.0 * self.h + self.gap
+    }
+
+    /// Where a pile or pyramid card sits. The piles go under the pyramid,
+    /// stock and waste to the left of its middle and the removed pile to
+    /// the right, where the eye (and on a phone, the thumb) already is.
     pub fn slot(&self, place: Place) -> Rect {
         let min = match place {
-            Place::Stock => pos2(self.col_x(0.0), self.top),
-            Place::Waste => pos2(self.col_x(1.0), self.top),
-            Place::Removed => pos2(self.col_x(6.0), self.top),
+            Place::Stock => pos2(self.col_x(1.0), self.piles_y()),
+            Place::Waste => pos2(self.col_x(2.0), self.piles_y()),
+            Place::Removed => pos2(self.col_x(5.0), self.piles_y()),
             Place::Pyramid(idx) => {
                 let (row, i) = pyramid::row_col(idx);
                 // Row r is centred under the top card, each row half a card
@@ -269,9 +277,10 @@ impl SolitaireApp {
                 painter.circle_stroke(stock.center(), layout.w * 0.22, Stroke::new(layout.w * 0.04, faint));
             }
             let pass = format!("Pass {} of {}", board.pass, pyramid::PASSES);
+            // Beside the stock: there's nothing under it now but the edge.
             painter.text(
-                stock.center_bottom() + vec2(0.0, layout.gap * 0.5),
-                Align2::CENTER_TOP,
+                stock.left_center() - vec2(layout.gap, 0.0),
+                Align2::RIGHT_CENTER,
                 pass,
                 FontId::proportional((layout.w * 0.15).max(11.0)),
                 Color32::from_white_alpha(150),
