@@ -51,7 +51,7 @@ const DANCE: f32 = 3.6;
 const HOUSE_LEAN: f32 = 0.32;
 const HOUSE_TRAVEL: f32 = 0.45;
 // Liftoff.
-const LIFT_AT: f32 = 0.7;
+const LIFT_AT: f32 = 0.9;
 const LIFT_STAGGER: f32 = 0.35;
 const LIFT_ACCEL: f32 = 700.0;
 
@@ -530,11 +530,17 @@ impl Celebration {
 
     // Liftoff --------------------------------------------------------------
 
+    /// Pile `p`'s centre at `t`: sliding from its place on the table down
+    /// to where the show starts it from.
+    pub(super) fn pile_at(&self, p: usize, t: f32) -> Pos2 {
+        self.home[p].lerp(self.piles[p], smoothstep(t / super::LOWER_TIME))
+    }
+
     /// Rocket `p`'s centre at `t`.
     fn rocket_at(&self, p: usize, t: f32) -> Pos2 {
         let t0 = LIFT_AT + p as f32 * LIFT_STAGGER;
         let s = (t - t0).max(0.0);
-        self.piles[p] - vec2(0.0, self.card.y * 0.25 + 0.5 * LIFT_ACCEL * s * s)
+        self.pile_at(p, t) - vec2(0.0, self.card.y * 0.25 + 0.5 * LIFT_ACCEL * s * s)
     }
 
     fn exhaust(&self, p: usize, t: f32) -> Pos2 {

@@ -123,6 +123,13 @@ impl Style {
 
     /// Choreographed: cards follow a script (see `shows::pose`) before
     /// physics takes over.
+    /// Launches straight up from the piles: they slide down the table
+    /// first, so the show isn't over the top edge of the window or the
+    /// screen before it starts.
+    fn lowers(self) -> bool {
+        matches!(self, Style::Liftoff | Style::Fountain)
+    }
+
     fn scripted(self) -> bool {
         matches!(self, Style::Dominoes | Style::Disco | Style::CardHouse | Style::Balloons)
     }
@@ -335,9 +342,15 @@ pub struct Celebration {
     stage: Rect,
     /// Fireworks rockets.
     rockets: Vec<Rocket>,
-    /// Each foundation's centre.
+    /// Each foundation's centre: where the show starts it from (lower down
+    /// the table for the shows that launch up, see `Style::lowers`).
     piles: [Pos2; 4],
+    /// Where each foundation was on the table.
+    home: [Pos2; 4],
 }
+
+/// How long the piles take to slide down before a show that launches up.
+const LOWER_TIME: f32 = 0.6;
 
 impl Celebration {
     pub fn new(style: Style, setup: Setup) -> Self {
@@ -347,7 +360,8 @@ impl Celebration {
         for depth in 0..deepest {
             for (f, (cards, center)) in setup.foundations.iter().enumerate() {
                 if let Some(&card) = cards.len().checked_sub(depth + 1).and_then(|i| cards.get(i)) {
-                    let at = flyers.len() as f32 * style.interval();
+                    let lead = if style.lowers() { LOWER_TIME } else { 0.0 };
+                    let at = lead + flyers.len() as f32 * style.interval();
                     let mut flyer = Flyer::new(card, true, Some(f), *center, at);
                     flyer.depth = depth;
                     flyers.push(flyer);
@@ -371,7 +385,17 @@ impl Celebration {
             stage: setup.stage,
             rockets: Vec::new(),
             piles: std::array::from_fn(|f| setup.foundations[f].1),
+            home: std::array::from_fn(|f| setup.foundations[f].1),
         };
+        if style.lowers() {
+            // About three quarters of the way down the table, and never
+            // higher than where the piles already are.
+            let stage = setup.stage;
+            let low = (stage.top() + stage.height() * 0.72).min(stage.bottom() - setup.card_size.y * 0.6);
+            for p in &mut c.piles {
+                p.y = p.y.max(low);
+            }
+        }
         let centers: Vec<Pos2> = setup.foundations.iter().map(|(_, p)| *p).collect();
         let mid = centers.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / centers.len() as f32;
         // The shows with a slower start keep their confetti for later.
@@ -401,6 +425,7 @@ impl Celebration {
             stage: setup.bounds,
             rockets: Vec::new(),
             piles: [Pos2::ZERO; 4],
+            home: [Pos2::ZERO; 4],
         };
         // Soonest last, so landing rounds pop off the end.
         c.hits.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -490,6 +515,10 @@ impl Celebration {
     }
 
     fn launch(&mut self, i: usize) {
+        if self.style.lowers() {
+            let p = self.flyers[i].foundation.unwrap_or(0);
+            self.flyers[i].pos = self.pile_at(p, self.elapsed);
+        }
         let (vel, spin) = match self.style {
             Style::Cascade => {
                 let vx = self.sign() * self.range(140.0, 420.0);
@@ -785,6 +814,10 @@ impl Celebration {
 
     /// How many cards have left foundation `f` so far.
     pub fn launched_from(&self, f: usize) -> usize {
+        if self.style.lowers() {
+            // The piles move, so the show draws them itself.
+            return self.flyers.iter().filter(|x| x.foundation == Some(f)).count();
+        }
         self.launched_per_foundation[f]
     }
 
@@ -800,6 +833,16 @@ impl Celebration {
     /// `tex` maps a card and whether it is face up to its image.
     pub fn paint(&self, painter: &egui::Painter, offset: Vec2, tex: &mut dyn FnMut(CardKey, bool) -> TextureId) {
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        if self.style.lowers() {
+            // Each pile's top card, sliding down to where the show starts.
+            for p in 0..4 {
+                let top = self.flyers.iter().filter(|f| !f.launched && f.foundation == Some(p)).min_by_key(|f| f.depth);
+                if let Some(f) = top {
+                    let at = self.pile_at(p, self.elapsed) + offset;
+                    painter.image(tex(f.card, true), Rect::from_center_size(at, self.card), uv, Color32::WHITE);
+                }
+            }
+        }
         self.paint_back(painter, offset, tex);
         for &(card, pos) in &self.stamps {
             painter.image(tex(card, true), Rect::from_center_size(pos + offset, self.card), uv, Color32::WHITE);
